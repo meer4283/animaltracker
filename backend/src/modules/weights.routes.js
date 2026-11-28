@@ -1,0 +1,159 @@
+const express = require('express');
+const { prisma } = require('../lib/prisma');
+const { ah, notFound } = require('../lib/errors');
+const { validate } = require('../middleware/validate');
+const { publishEvent } = require('../lib/rabbitmq');
+const { logActivity, removeActivitiesFor } = require('../services/activity');
+const { z, id, date, optStr, DAY } = require('./common');
+
+// Mounted at /api/animals/:animalId/weights (loadAnimal already applied)
+const router = express.Router({ mergeParams: true });
+
+/** Keep animals.current_weight_kg in sync with the latest weigh-in. */
+async function syncCurrentWeight(animalId) {
+  const latest = await prisma.weightRecord.findFirst({ where: { animalId }, orderBy: { recordedAt: 'desc' } });
+  await prisma.animal.update({ where: { id: animalId }, data: { currentWeightKg: latest?.weightKg ?? null } });
+  return latest;
+}
+
+router.get(
+  '/',
+  validate({ query: z.object({ from: date.optional(), to: date.optional() }) }),
+  ah(async (req, res) => {
+    const items = await prisma.weightRecord.findMany({
+      where: {
+        animalId: req.animal.id,
+        recordedAt: { ...(req.query.from && { gte: req.query.from }), ...(req.query.to && { lte: req.query.to }) },
+      },
+      orderBy: { recordedAt: 'asc' },
+    });
+    res.json({ items });
+  }),
+);
+
+/**
+ * Month-wise growth: last weight of each month, change vs previous month,
+ * average daily gain (ADG). Months without a weigh-in are reported as gaps so
+ * the chart can show them.
+ */
+router.get(
+  '/growth',
+  ah(async (req, res) => {
+    const a = req.animal;
+    const records = await prisma.weightRecord.findMany({ where: { animalId: a.id }, orderBy: { recordedAt: 'asc' } });
+    if (!records.length) return res.json({ months: [], summary: null });
+
+    const byMonth = new Map();
+    for (const r of records) {
+      const key = r.recordedAt.toISOString().slice(0, 7); // YYYY-MM
+      const m = byMonth.get(key) || { month: key, count: 0, minKg: Infinity, maxKg: -Infinity, records: [] };
+      m.count += 1;
+      m.minKg = Math.min(m.minKg, r.weightKg);
+      m.maxKg = Math.max(m.maxKg, r.weightKg);
+      m.records.push(r);
+      byMonth.set(key, m);
+    }
+
+    // Fill every month between first and last record.
+    const first = records[0].recordedAt;
+    const last = records[records.length - 1].recordedAt;
+    const months = [];
+    let prev = null;
+    for (let y = first.getUTCFullYear(), mo = first.getUTCMonth(); y < last.getUTCFullYear() || (y === last.getUTCFullYear() && mo <= last.getUTCMonth()); ) {
+      const key = `${y}-${String(mo + 1).padStart(2, '0')}`;
+      const m = byMonth.get(key);
+      if (m) {
+        const end = m.records[m.records.length - 1];
+        const change = prev ? end.weightKg - prev.weightKg : null;
+        const days = prev ? Math.max(1, (end.recordedAt - prev.recordedAt) / DAY) : null;
+        months.push({
+          month: key,
+          weightKg: end.weightKg,
+          minKg: m.minKg,
+          maxKg: m.maxKg,
+          weighIns: m.count,
+          changeKg: change == null ? null : +change.toFixed(2),
+          changePct: change == null ? null : +((change / prev.weightKg) * 100).toFixed(1),
+          avgDailyGainKg: change == null ? null : +(change / days).toFixed(3),
+        });
+        prev = end;
+      } else {
+        months.push({ month: key, weightKg: null, weighIns: 0, changeKg: null, changePct: null, avgDailyGainKg: null });
+      }
+      mo += 1;
+      if (mo > 11) { mo = 0; y += 1; }
+    }
+
+    const start = records[0];
+    const end = records[records.length - 1];
+    const totalDays = Math.max(1, (end.recordedAt - start.recordedAt) / DAY);
+    const gains = months.filter((m) => m.changeKg != null);
+    res.json({
+      months,
+      summary: {
+        startKg: start.weightKg,
+        startDate: start.recordedAt,
+        purchaseWeightKg: a.purchaseWeightKg,
+        currentKg: end.weightKg,
+        currentDate: end.recordedAt,
+        totalGainKg: +(end.weightKg - start.weightKg).toFixed(2),
+        avgDailyGainKg: +((end.weightKg - start.weightKg) / totalDays).toFixed(3),
+        avgMonthlyGainKg: gains.length ? +(gains.reduce((s, m) => s + m.changeKg, 0) / gains.length).toFixed(2) : null,
+        bestMonth: gains.length ? gains.reduce((b, m) => (m.changeKg > b.changeKg ? m : b)).month : null,
+        weighIns: records.length,
+      },
+    });
+  }),
+);
+
+router.post(
+  '/',
+  validate({
+    body: z.object({
+      weightKg: z.coerce.number().positive().max(5000),
+      recordedAt: date.default(() => new Date()),
+      method: z.enum(['SCALE', 'TAPE', 'ESTIMATE']).default('SCALE'),
+      bodyConditionScore: z.coerce.number().min(1).max(9).nullable().optional(),
+      note: optStr(500),
+    }),
+  }),
+  ah(async (req, res) => {
+    const a = req.animal;
+    const previous = await prisma.weightRecord.findFirst({
+      where: { animalId: a.id, recordedAt: { lt: req.body.recordedAt } },
+      orderBy: { recordedAt: 'desc' },
+    });
+    const record = await prisma.weightRecord.create({ data: { ...req.body, animalId: a.id, recordedBy: req.user.id } });
+    await syncCurrentWeight(a.id);
+
+    const diff = previous ? record.weightKg - previous.weightKg : null;
+    await logActivity({
+      animalId: a.id,
+      userId: req.user.id,
+      type: 'WEIGHT',
+      title: `Weighed ${record.weightKg} kg`,
+      description: diff == null ? null : `${diff >= 0 ? '+' : ''}${diff.toFixed(1)} kg since last weigh-in`,
+      refType: 'weight_record',
+      refId: record.id,
+      occurredAt: record.recordedAt,
+      metadata: { weightKg: record.weightKg, diffKg: diff },
+    });
+    // Async: worker checks for abnormal weight loss and raises an alert.
+    await publishEvent('weight.recorded', { animalId: a.id, userId: req.user.id, weightRecordId: record.id });
+    res.status(201).json({ record });
+  }),
+);
+
+router.delete(
+  '/:weightId',
+  validate({ params: z.object({ animalId: id, weightId: id }) }),
+  ah(async (req, res) => {
+    const { count } = await prisma.weightRecord.deleteMany({ where: { id: req.params.weightId, animalId: req.animal.id } });
+    if (!count) throw notFound('Weight record');
+    await removeActivitiesFor('weight_record', req.params.weightId);
+    await syncCurrentWeight(req.animal.id);
+    res.status(204).end();
+  }),
+);
+
+module.exports = router;
