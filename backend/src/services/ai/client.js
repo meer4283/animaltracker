@@ -1,67 +1,76 @@
-const Anthropic = require('@anthropic-ai/sdk');
+/**
+ * AI provider router: Anthropic (Claude) and OpenAI behind one interface.
+ *
+ * - The caller may request a provider ('anthropic' | 'openai'); otherwise AI_PROVIDER is used.
+ * - If the chosen provider fails with a retryable error (rate limit, outage) or declines,
+ *   and AI_FALLBACK=true, the request is retried once on the other configured provider.
+ * - Every result says which provider and model actually answered.
+ */
 const env = require('../../config/env');
-const { unavailable, AppError } = require('../../lib/errors');
+const logger = require('../../lib/logger');
+const { unavailable, badRequest } = require('../../lib/errors');
+const anthropic = require('./providers/anthropic');
+const openai = require('./providers/openai');
 
-let client = null;
-const isEnabled = () => Boolean(env.ANTHROPIC_API_KEY);
+const PROVIDERS = { anthropic, openai };
+const PROVIDER_KEYS = Object.keys(PROVIDERS);
 
-function getClient() {
-  if (!isEnabled()) throw unavailable('AI features are disabled: set ANTHROPIC_API_KEY on the server');
-  if (!client) client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2 });
-  return client;
+const enabledKeys = () => PROVIDER_KEYS.filter((k) => PROVIDERS[k].isEnabled());
+const isEnabled = () => enabledKeys().length > 0;
+
+function defaultProvider() {
+  const enabled = enabledKeys();
+  if (enabled.includes(env.AI_PROVIDER)) return env.AI_PROVIDER;
+  return enabled[0] || null;
 }
 
-// Models that accept the server-side refusal fallback (`fallbacks: "default"`).
-const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-sonnet-5-5']);
+function availableProviders() {
+  return PROVIDER_KEYS.map((key) => ({
+    key,
+    name: PROVIDERS[key].name,
+    model: PROVIDERS[key].model,
+    enabled: PROVIDERS[key].isEnabled(),
+    default: key === defaultProvider(),
+  }));
+}
+
+/** Resolve which provider to use for a request, validating an explicit choice. */
+function resolveProvider(requested) {
+  if (!isEnabled()) throw unavailable('AI features are disabled: set ANTHROPIC_API_KEY and/or OPENAI_API_KEY on the server');
+  if (!requested) return defaultProvider();
+  if (!PROVIDERS[requested]) throw badRequest(`Unknown AI provider "${requested}"`);
+  if (!PROVIDERS[requested].isEnabled()) {
+    if (env.AI_FALLBACK) return defaultProvider();
+    throw unavailable(`${PROVIDERS[requested].name} is not configured on the server`);
+  }
+  return requested;
+}
+
+const isRetryable = (err, providerKey = err.provider) =>
+  PROVIDERS[providerKey] ? PROVIDERS[providerKey].isRetryable(err) : err.retryable !== false;
 
 /**
- * Single entry point for Claude calls.
- * - Streams and waits for the final message (avoids HTTP timeouts on long answers).
- * - Enables server-side refusal fallback on models that support it.
- * - Returns concatenated text plus usage. Throws AppError on refusal / truncation.
+ * complete(request, { provider }) -> { text, truncated, provider, model, usage, fellBack }
+ * request: { system: [{type:'text', text, cache_control?}], messages, maxTokens, effort, format: {name, schema} }
  */
-async function complete({ system, messages, maxTokens = 16000, effort = 'medium', format }) {
-  const anthropic = getClient();
-  const useFallback = FALLBACK_MODELS.has(env.AI_MODEL);
-  const params = {
-    model: env.AI_MODEL,
-    max_tokens: maxTokens,
-    system,
-    messages,
-    output_config: { effort, ...(format && { format }) },
-    ...(useFallback && { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
-  };
-  const stream = useFallback ? anthropic.beta.messages.stream(params) : anthropic.messages.stream(params);
-  const message = await stream.finalMessage();
+async function complete(request, { provider } = {}) {
+  const primary = resolveProvider(provider);
+  const secondary = env.AI_FALLBACK ? enabledKeys().find((k) => k !== primary) : null;
 
-  if (message.stop_reason === 'refusal') {
-    const err = new AppError(422, 'The AI assistant declined to answer this request. Please rephrase or consult a veterinarian.', 'AI_REFUSAL');
-    err.retryable = false;
-    throw err;
+  try {
+    return { ...(await PROVIDERS[primary].complete(request)), fellBack: false };
+  } catch (err) {
+    err.provider = primary;
+    const canFallBack = secondary && (isRetryable(err, primary) || err.code === 'AI_REFUSAL');
+    if (!canFallBack) throw err;
+    logger.warn({ from: primary, to: secondary, err: err.message }, 'AI provider failed, falling back');
+    try {
+      return { ...(await PROVIDERS[secondary].complete(request)), fellBack: true };
+    } catch (err2) {
+      err2.provider = secondary;
+      throw err2;
+    }
   }
-  const text = message.content
-    .filter((b) => b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim();
-  if (!text) {
-    throw new AppError(502, 'The AI assistant returned an empty response', 'AI_EMPTY');
-  }
-  return {
-    text,
-    truncated: message.stop_reason === 'max_tokens',
-    model: message.model,
-    usage: { inputTokens: message.usage?.input_tokens ?? null, outputTokens: message.usage?.output_tokens ?? null },
-  };
 }
 
-/** Map SDK errors to retryable / non-retryable for the queue worker. */
-function isRetryable(err) {
-  if (err.retryable === false) return false;
-  if (err instanceof Anthropic.BadRequestError || err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError || err instanceof Anthropic.NotFoundError) {
-    return false;
-  }
-  return true; // 429, 5xx, connection errors
-}
-
-module.exports = { complete, isEnabled, isRetryable, Anthropic };
+module.exports = { complete, isEnabled, isRetryable, availableProviders, resolveProvider, defaultProvider, PROVIDER_KEYS };

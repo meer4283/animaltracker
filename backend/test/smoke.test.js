@@ -143,6 +143,10 @@ test('ai: experts list works; chat returns 503 when no API key', async () => {
   const experts = await call('GET', '/api/ai/experts');
   assert.equal(experts.status, 200);
   assert.ok(experts.body.items.find((e) => e.key === 'GYNECOLOGIST'));
+  assert.deepEqual(experts.body.providers.map((p) => p.key), ['anthropic', 'openai']);
+  const badProvider = await call('POST', '/api/ai/conversations', { expert: 'GENERAL_VET', message: 'Hi', provider: 'nope' });
+  // With no API key configured the AI gate answers 503 before validation runs.
+  assert.equal(badProvider.status, experts.body.enabled ? 400 : 503);
   if (!experts.body.enabled) {
     const chat = await call('POST', '/api/ai/conversations', { expert: 'GENERAL_VET', message: 'Hello' });
     assert.equal(chat.status, 503);

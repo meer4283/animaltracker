@@ -2,7 +2,7 @@ import { api } from './client';
 import type {
   Activity, AiConversation, AiMessage, AiReport, Animal, AnimalDetail, AuthResponse, Dashboard, Dose,
   DoseWithMed, Expert, GrowthResponse, HealthRecord, Medication, MedStats, Notification, Paged, Photo,
-  Reminder, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey,
+  Reminder, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
 } from './types';
 
 type Body = Record<string, unknown>;
@@ -89,16 +89,17 @@ export const alertsApi = {
 };
 
 export const aiApi = {
-  experts: () => api.get<{ items: Expert[]; enabled: boolean }>('/ai/experts').then((r) => r.data),
+  experts: () =>
+    api.get<{ items: Expert[]; enabled: boolean; providers: AiProviderInfo[] }>('/ai/experts').then((r) => r.data),
   conversations: () => api.get<Paged<AiConversation>>('/ai/conversations', { params: { limit: 50 } }).then((r) => r.data.items),
   conversation: (id: number) => api.get<{ conversation: AiConversation }>(`/ai/conversations/${id}`).then((r) => r.data.conversation),
-  start: (expert: ExpertKey, message: string, animalId?: number | null) =>
-    api.post<{ conversation: AiConversation }>('/ai/conversations', { expert, message, animalId }).then((r) => r.data.conversation),
-  send: (id: number, message: string) =>
-    api.post<{ messages: AiMessage[] }>(`/ai/conversations/${id}/messages`, { message }).then((r) => r.data.messages),
+  start: (expert: ExpertKey, message: string, animalId?: number | null, provider?: AiProviderKey | null) =>
+    api.post<{ conversation: AiConversation }>('/ai/conversations', { expert, message, animalId, provider }).then((r) => r.data.conversation),
+  send: (id: number, message: string, provider?: AiProviderKey | null) =>
+    api.post<{ messages: AiMessage[] }>(`/ai/conversations/${id}/messages`, { message, provider }).then((r) => r.data.messages),
   remove: (id: number) => api.delete(`/ai/conversations/${id}`),
-  requestReport: (animalId: number, type: ReportType, question?: string, photoId?: number) =>
-    api.post<{ report: AiReport }>('/ai/reports', { animalId, type, question, photoId }).then((r) => r.data.report),
+  requestReport: (animalId: number, type: ReportType, question?: string, photoId?: number, provider?: AiProviderKey | null) =>
+    api.post<{ report: AiReport }>('/ai/reports', { animalId, type, question, photoId, provider }).then((r) => r.data.report),
   reports: (animalId?: number) => api.get<Paged<AiReport>>('/ai/reports', { params: { animalId } }).then((r) => r.data.items),
   report: (id: number) => api.get<{ report: AiReport }>(`/ai/reports/${id}`).then((r) => r.data.report),
 };

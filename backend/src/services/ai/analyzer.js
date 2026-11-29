@@ -71,7 +71,7 @@ const TASKS = {
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-async function runAnalysis({ type, animalId, question, photo, photoPath }) {
+async function runAnalysis({ type, animalId, question, photo, photoPath, provider }) {
   const spec = TASKS[type];
   if (!spec) throw new AppError(400, `Unknown report type ${type}`);
   const snapshot = await buildAnimalContext(animalId);
@@ -100,8 +100,8 @@ async function runAnalysis({ type, animalId, question, photo, photoPath }) {
     messages: [{ role: 'user', content }],
     maxTokens: 16000,
     effort: 'high',
-    format: { type: 'json_schema', schema: REPORT_SCHEMA },
-  });
+    format: { name: 'animal_health_report', schema: REPORT_SCHEMA },
+  }, { provider });
 
   let report;
   try {
@@ -109,7 +109,7 @@ async function runAnalysis({ type, animalId, question, photo, photoPath }) {
   } catch {
     throw new AppError(502, 'AI returned an invalid report');
   }
-  return { report, usage: result.usage, model: result.model };
+  return { report, usage: result.usage, model: result.model, provider: result.provider, fellBack: result.fellBack };
 }
 
 module.exports = { runAnalysis, REPORT_SCHEMA, TASKS };

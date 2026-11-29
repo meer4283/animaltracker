@@ -8,7 +8,7 @@ const MAX_HISTORY = 40;
  * Generate the expert's reply for a conversation.
  * history: [{ role: 'USER'|'ASSISTANT', content }] oldest first (excluding the new message).
  */
-async function replyAsExpert({ expert, animalId, history, userMessage }) {
+async function replyAsExpert({ expert, animalId, history, userMessage, provider }) {
   const system = [{ type: 'text', text: systemPromptFor(expert), cache_control: { type: 'ephemeral' } }];
   if (animalId) {
     const snapshot = await buildAnimalContext(animalId);
@@ -23,7 +23,7 @@ async function replyAsExpert({ expert, animalId, history, userMessage }) {
   const messages = trimmed.map((m) => ({ role: m.role === 'USER' ? 'user' : 'assistant', content: m.content }));
   messages.push({ role: 'user', content: userMessage });
 
-  return complete({ system, messages, maxTokens: 16000, effort: 'medium' });
+  return complete({ system, messages, maxTokens: 16000, effort: 'medium' }, { provider });
 }
 
 module.exports = { replyAsExpert };

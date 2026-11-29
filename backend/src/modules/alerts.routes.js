@@ -17,7 +17,11 @@ router.get(
     const endOfWindow = new Date(now.getTime() + 24 * HOUR);
     const ownDose = { medication: { status: 'ACTIVE', animal: { ownerId: userId, status: 'ACTIVE' } } };
 
-    const [bySpecies, byStatus, dueDoses, overdueDoses, unread, reminders, recent, pregnant] = await Promise.all([
+    const weekStart = new Date(now);
+    weekStart.setUTCHours(0, 0, 0, 0);
+    weekStart.setUTCDate(weekStart.getUTCDate() - 6);
+
+    const [bySpecies, byStatus, dueDoses, overdueDoses, unread, reminders, recent, pregnant, weekDoses] = await Promise.all([
       prisma.animal.groupBy({ by: ['species'], where: { ownerId: userId, status: 'ACTIVE' }, _count: true }),
       prisma.animal.groupBy({ by: ['status'], where: { ownerId: userId }, _count: true }),
       prisma.medicationDose.findMany({
@@ -54,9 +58,29 @@ router.get(
         orderBy: { expectedDueDate: 'asc' },
         include: { animal: { select: { id: true, name: true } } },
       }),
+      prisma.medicationDose.findMany({
+        where: { medication: { animal: { ownerId: userId } }, scheduledAt: { gte: weekStart, lte: now } },
+        select: { scheduledAt: true, status: true },
+      }),
     ]);
 
+    // Dose adherence per day for the last 7 days (drives the stacked bar chart).
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(weekStart);
+      d.setUTCDate(d.getUTCDate() + i);
+      return { date: d.toISOString().slice(0, 10), taken: 0, skipped: 0, missed: 0, pending: 0 };
+    });
+    for (const dose of weekDoses) {
+      const day = days.find((x) => x.date === dose.scheduledAt.toISOString().slice(0, 10));
+      if (day) day[dose.status.toLowerCase() === 'taken' ? 'taken' : dose.status.toLowerCase()] += 1;
+    }
+    const todays = days[days.length - 1];
+
     res.json({
+      doseStats: {
+        days,
+        today: { ...todays, total: todays.taken + todays.skipped + todays.missed + todays.pending + dueDoses.filter((x) => x.scheduledAt.toISOString().slice(0, 10) === todays.date).length },
+      },
       totals: {
         active: bySpecies.reduce((s, r) => s + r._count, 0),
         byStatus: Object.fromEntries(byStatus.map((r) => [r.status, r._count])),

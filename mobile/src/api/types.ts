@@ -242,7 +242,15 @@ export interface Reminder {
   animal?: { id: number; name: string } | null;
 }
 
+export interface DoseDay {
+  date: string;
+  taken: number;
+  skipped: number;
+  missed: number;
+  pending: number;
+}
 export interface Dashboard {
+  doseStats: { days: DoseDay[]; today: DoseDay & { total: number } };
   totals: { active: number; byStatus: Record<string, number>; bySpecies: Record<string, number> };
   dueDoses: DoseWithMed[];
   overdueDoses: DoseWithMed[];
@@ -258,15 +266,26 @@ export interface Expert {
   name: string;
   description: string;
 }
+export type AiProviderKey = 'anthropic' | 'openai';
+export interface AiProviderInfo {
+  key: AiProviderKey;
+  name: string;
+  model: string;
+  enabled: boolean;
+  default: boolean;
+}
 export interface AiMessage {
   id: number;
   role: 'USER' | 'ASSISTANT';
   content: string;
+  provider?: AiProviderKey | null;
+  model?: string | null;
   createdAt: string;
 }
 export interface AiConversation {
   id: number;
   expert: ExpertKey;
+  provider?: AiProviderKey | null;
   title: string;
   animalId?: number | null;
   animal?: { id: number; name: string; profilePhotoUrl?: string | null } | null;
@@ -281,6 +300,8 @@ export interface AiReport {
   animalId: number;
   type: ReportType;
   status: 'QUEUED' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  provider?: AiProviderKey | null;
+  model?: string | null;
   riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT' | null;
   summary?: string | null;
   question?: string | null;

@@ -6,7 +6,7 @@ const { validate } = require('../middleware/validate');
 const { sendToQueue, QUEUES } = require('../lib/rabbitmq');
 const { listExperts } = require('../services/ai/experts');
 const { replyAsExpert } = require('../services/ai/assistant');
-const { isEnabled } = require('../services/ai/client');
+const { isEnabled, availableProviders, resolveProvider, PROVIDER_KEYS } = require('../services/ai/client');
 const { z, id, pagination, pageArgs, pageMeta } = require('./common');
 
 const router = express.Router();
@@ -32,7 +32,11 @@ async function assertAnimal(userId, animalId) {
   return a;
 }
 
-router.get('/experts', (_req, res) => res.json({ items: listExperts(), enabled: isEnabled() }));
+router.get('/experts', (_req, res) =>
+  res.json({ items: listExperts(), enabled: isEnabled(), providers: availableProviders() }),
+);
+
+const providerField = z.enum(PROVIDER_KEYS).nullable().optional();
 
 // ---------- Conversations ----------
 router.get(
@@ -85,22 +89,32 @@ router.post(
       expert: z.enum(EXPERTS),
       animalId: id.nullable().optional(),
       message: z.string().trim().min(1).max(4000),
+      provider: providerField,
     }),
   }),
   ah(async (req, res) => {
     const { expert, animalId, message } = req.body;
+    const provider = resolveProvider(req.body.provider);
     const animal = await assertAnimal(req.user.id, animalId);
-    const reply = await replyAsExpert({ expert, animalId: animal?.id, history: [], userMessage: message });
+    const reply = await replyAsExpert({ expert, animalId: animal?.id, history: [], userMessage: message, provider });
     const conversation = await prisma.aiConversation.create({
       data: {
         userId: req.user.id,
         animalId: animal?.id ?? null,
         expert,
+        provider: req.body.provider || null,
         title: message.length > 80 ? `${message.slice(0, 77)}...` : message,
         messages: {
           create: [
             { role: 'USER', content: message },
-            { role: 'ASSISTANT', content: reply.text, inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens },
+            {
+              role: 'ASSISTANT',
+              content: reply.text,
+              provider: reply.provider,
+              model: reply.model,
+              inputTokens: reply.usage.inputTokens,
+              outputTokens: reply.usage.outputTokens,
+            },
           ],
         },
       },
@@ -114,7 +128,10 @@ router.post(
   '/conversations/:conversationId/messages',
   requireAi,
   aiLimiter,
-  validate({ params: z.object({ conversationId: id }), body: z.object({ message: z.string().trim().min(1).max(4000) }) }),
+  validate({
+    params: z.object({ conversationId: id }),
+    body: z.object({ message: z.string().trim().min(1).max(4000), provider: providerField }),
+  }),
   ah(async (req, res) => {
     const conversation = await prisma.aiConversation.findFirst({
       where: { id: req.params.conversationId, userId: req.user.id },
@@ -126,6 +143,8 @@ router.post(
       animalId: conversation.animalId,
       history: conversation.messages,
       userMessage: req.body.message,
+      // Per-message override, else the conversation's choice, else the server default.
+      provider: resolveProvider(req.body.provider || conversation.provider),
     });
     // Persist both turns only after a successful answer so retries don't duplicate.
     const [userMsg, assistantMsg] = await prisma.$transaction([
@@ -135,11 +154,16 @@ router.post(
           conversationId: conversation.id,
           role: 'ASSISTANT',
           content: reply.text,
+          provider: reply.provider,
+          model: reply.model,
           inputTokens: reply.usage.inputTokens,
           outputTokens: reply.usage.outputTokens,
         },
       }),
-      prisma.aiConversation.update({ where: { id: conversation.id }, data: { updatedAt: new Date() } }),
+      prisma.aiConversation.update({
+        where: { id: conversation.id },
+        data: { updatedAt: new Date(), ...(req.body.provider && { provider: req.body.provider }) },
+      }),
     ]);
     res.status(201).json({ messages: [userMsg, assistantMsg] });
   }),
@@ -166,9 +190,11 @@ router.post(
       type: z.enum(REPORT_TYPES),
       photoId: id.nullable().optional(),
       question: z.string().trim().max(2000).nullable().optional(),
+      provider: providerField,
     }),
   }),
   ah(async (req, res) => {
+    const provider = resolveProvider(req.body.provider);
     const animal = await assertAnimal(req.user.id, req.body.animalId);
     if (req.body.type === 'PHOTO') {
       if (!req.body.photoId) throw badRequest('photoId is required for PHOTO reports');
@@ -182,6 +208,7 @@ router.post(
         type: req.body.type,
         photoId: req.body.type === 'PHOTO' ? req.body.photoId : null,
         question: req.body.question || null,
+        provider,
       },
     });
     await sendToQueue(QUEUES.AI_REPORTS, { reportId: report.id });

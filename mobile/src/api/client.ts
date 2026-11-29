@@ -1,6 +1,6 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import * as Keychain from 'react-native-keychain';
-import { API_URL } from '../config';
+import { getApiUrl } from '../config';
 import type { AuthResponse } from './types';
 
 const SERVICE = 'animal-tracker-auth';
@@ -39,9 +39,11 @@ export const setSessionExpiredHandler = (fn: () => void) => {
   onSessionExpired = fn;
 };
 
-export const api = axios.create({ baseURL: `${API_URL}/api`, timeout: 120_000 });
+export const api = axios.create({ timeout: 120_000 });
 
 api.interceptors.request.use(async (config) => {
+  // Resolved per request so the in-app "Server" setting applies immediately.
+  config.baseURL = `${getApiUrl()}/api`;
   const tokens = await tokenStore.load();
   if (tokens?.accessToken) config.headers.Authorization = `Bearer ${tokens.accessToken}`;
   return config;
@@ -54,7 +56,7 @@ async function refreshAccessToken(): Promise<string | null> {
   const tokens = await tokenStore.load();
   if (!tokens?.refreshToken) return null;
   try {
-    const { data } = await axios.post<AuthResponse>(`${API_URL}/api/auth/refresh`, {
+    const { data } = await axios.post<AuthResponse>(`${getApiUrl()}/api/auth/refresh`, {
       refreshToken: tokens.refreshToken,
     });
     await tokenStore.save({ accessToken: data.accessToken, refreshToken: data.refreshToken });

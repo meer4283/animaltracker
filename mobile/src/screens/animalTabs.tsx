@@ -1,31 +1,44 @@
 import React, { useState } from 'react';
-import { Alert, Dimensions, Image, Pressable, Text, View } from 'react-native';
+import { Alert, Dimensions, Image, Text, View } from 'react-native';
+import Animated, { FadeOutLeft, LinearTransition, ZoomIn } from 'react-native-reanimated';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { launchCamera, launchImageLibrary, ImagePickerResponse } from 'react-native-image-picker';
 import { animalsApi, healthApi, medsApi, photosApi, reproductionApi, weightsApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
-import type { ActivityType, Animal, AnimalDetail, Photo } from '../api/types';
-import { Badge, Button, Card, Chips, Empty, ErrorView, Loading, Section, Stat, styles } from '../components/UI';
-import GrowthChart from '../components/GrowthChart';
-import { colors, riskColor, spacing, type } from '../theme';
-import { fmtAge, fmtDate, fmtDateTime, fmtKg, fmtMoney, relative, titleCase } from '../utils/format';
+import type { Animal, AnimalDetail, Photo } from '../api/types';
+import {
+  Badge, Button, Card, Chips, Empty, ErrorView, FadeIn, Loading, MetricCard, PressableScale, Section, SegmentMeter,
+  Stat, Tile, styles,
+} from '../components/UI';
+import StackedBarChart from '../components/StackedBarChart';
+import { ACTIVITY_ICON, Icon, MIcon } from '../components/Icon';
+import { colors, riskColor, spacing, toneAt, type } from '../theme';
+import { fmtAge, fmtDate, fmtDateTime, fmtKg, fmtMoney, monthLabel, relative, titleCase } from '../utils/format';
 import { confirmDelete } from '../utils/confirm';
 import type { RootStackParamList } from '../navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-const ACTIVITY_ICON: Record<ActivityType, string> = {
-  PURCHASE: '🛒', BIRTH: '🍼', WEIGHT: '⚖️', HEALTH: '🩺', MEDICATION: '💊', DOSE: '💉', REPRODUCTION: '🧬',
-  PHOTO: '📷', FEEDING: '🌾', NOTE: '📝', STATUS_CHANGE: '🔁', AI_REPORT: '🤖',
-};
-
 function Row({ label, value }: { label: string; value?: string | null }) {
   return (
-    <View style={[styles.rowBetween, { paddingVertical: 6 }]}>
+    <View style={[styles.rowBetween, { paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.05)' }]}>
       <Text style={type.small}>{label}</Text>
-      <Text style={[type.body, { flexShrink: 1, textAlign: 'right', marginLeft: spacing.md }]}>{value || '—'}</Text>
+      <Text style={[type.body, { flexShrink: 1, textAlign: 'right', marginLeft: spacing.md, fontWeight: '500' }]}>{value || '—'}</Text>
     </View>
+  );
+}
+
+function QuickAction({ icon, label, onPress, index }: { icon: React.ComponentProps<typeof MIcon>['name']; label: string; onPress: () => void; index: number }) {
+  return (
+    <FadeIn index={index}>
+      <PressableScale onPress={onPress} style={{ alignItems: 'center', width: 68 }}>
+        <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: colors[toneAt(index)] as string, alignItems: 'center', justifyContent: 'center', marginBottom: 6 }}>
+          <MIcon name={icon} size={24} />
+        </View>
+        <Text style={[type.tiny, { color: colors.ink, fontWeight: '600' }]}>{label}</Text>
+      </PressableScale>
+    </FadeIn>
   );
 }
 
@@ -33,49 +46,62 @@ function Row({ label, value }: { label: string; value?: string | null }) {
 export function OverviewTab({ detail, navigation }: { detail: AnimalDetail; navigation: Nav }) {
   const { animal: a, stats } = detail;
   const g = stats.growth;
+  const female = a.gender !== 'MALE';
   return (
     <View>
-      <View style={[styles.row, { gap: spacing.sm }]}>
-        <Stat label="Weight" value={fmtKg(a.currentWeightKg)} />
-        <Stat label="Gain" value={g ? `${g.totalGainKg >= 0 ? '+' : ''}${g.totalGainKg} kg` : '—'} hint={g ? `${g.days} days` : undefined} />
-        <Stat label="Daily gain" value={g ? `${Math.round(g.avgDailyGainKg * 1000)} g` : '—'} />
+      <View style={[styles.rowBetween, { marginBottom: spacing.lg }]}>
+        <QuickAction index={0} icon="scale-bathroom" label="Weight" onPress={() => navigation.navigate('AddWeight', { animalId: a.id })} />
+        <QuickAction index={1} icon="stethoscope" label="Health" onPress={() => navigation.navigate('AddHealth', { animalId: a.id })} />
+        <QuickAction index={2} icon="pill" label="Medicine" onPress={() => navigation.navigate('AddMedication', { animalId: a.id })} />
+        {female ? <QuickAction index={3} icon="gender-female" label="Breeding" onPress={() => navigation.navigate('AddReproduction', { animalId: a.id })} /> : null}
+        <QuickAction index={4} icon="note-text-outline" label="Note" onPress={() => navigation.navigate('AddNote', { animalId: a.id })} />
       </View>
 
+      <MetricCard
+        index={1}
+        icon="trending-up"
+        title="Weight gain"
+        tone="lavender"
+        value={g ? g.totalGainKg : 0}
+        suffix={g ? `kg in ${g.days} days` : 'kg · add weigh-ins'}
+        pill={g ? `${Math.round(g.avgDailyGainKg * 1000)} g/day` : fmtKg(a.currentWeightKg)}
+        meter={g && g.startKg ? { value: g.totalGainKg, max: Math.max(g.totalGainKg, g.startKg * 0.5) } : undefined}
+      />
+
       {stats.nextDose ? (
-        <Card style={{ marginTop: spacing.md, borderColor: colors.warning }} onPress={() => navigation.navigate('MedicationDetail', { animalId: a.id, medicationId: stats.nextDose!.medication.id })}>
-          <Text style={type.small}>Next medicine dose</Text>
-          <Text style={type.h3}>{stats.nextDose.medication.name} · {stats.nextDose.medication.dosage}</Text>
-          <Text style={type.small}>{fmtDateTime(stats.nextDose.scheduledAt)} ({relative(stats.nextDose.scheduledAt)})</Text>
+        <Card tone="pink" index={2} onPress={() => navigation.navigate('MedicationDetail', { animalId: a.id, medicationId: stats.nextDose!.medication.id })}>
+          <View style={styles.rowBetween}>
+            <View style={styles.rowCenter}>
+              <View style={styles.iconCircle}><MIcon name="needle" size={18} /></View>
+              <Text style={[type.h3, { marginLeft: spacing.md }]}>Next dose</Text>
+            </View>
+            <Badge text={relative(stats.nextDose.scheduledAt)} />
+          </View>
+          <Text style={[type.h2, { marginTop: spacing.lg }]}>{stats.nextDose.medication.name}</Text>
+          <Text style={type.small}>{stats.nextDose.medication.dosage} · {fmtDateTime(stats.nextDose.scheduledAt)}</Text>
         </Card>
       ) : null}
 
-      <Section title="Quick add">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          <Button small variant="secondary" title="⚖️ Weight" onPress={() => navigation.navigate('AddWeight', { animalId: a.id })} />
-          <Button small variant="secondary" title="🩺 Health" onPress={() => navigation.navigate('AddHealth', { animalId: a.id })} />
-          <Button small variant="secondary" title="💊 Medicine" onPress={() => navigation.navigate('AddMedication', { animalId: a.id })} />
-          {a.gender !== 'MALE' ? <Button small variant="secondary" title="🧬 Breeding" onPress={() => navigation.navigate('AddReproduction', { animalId: a.id })} /> : null}
-          <Button small variant="secondary" title="📝 Note" onPress={() => navigation.navigate('AddNote', { animalId: a.id })} />
+      <Section title="AI analysis">
+        <View style={[styles.row, { alignItems: 'stretch' }]}>
+          <Tile index={0} icon="sparkles-outline" label="Health review" tone="peach" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'FULL_HEALTH' })} />
+          <Tile index={1} icon="trending-up-outline" label="Growth" tone="lime" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'GROWTH' })} />
         </View>
-      </Section>
-
-      <Section title="🤖 AI analysis">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          <Button small title="Full health review" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'FULL_HEALTH' })} />
-          <Button small variant="secondary" title="Growth" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'GROWTH' })} />
-          <Button small variant="secondary" title="Medicines" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'MEDICATION_REVIEW' })} />
-          {a.gender !== 'MALE' ? (
-            <Button small variant="secondary" title="Reproduction" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'REPRODUCTION' })} />
-          ) : null}
-          <Button small variant="ghost" title="Ask the AI vet →" onPress={() => navigation.navigate('Chat', { expert: 'GENERAL_VET', animalId: a.id })} />
+        <View style={[styles.row, { alignItems: 'stretch', marginTop: spacing.md }]}>
+          <Tile index={2} icon="medkit-outline" label="Medicines" tone="sky" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'MEDICATION_REVIEW' })} />
+          {female ? (
+            <Tile index={3} icon="heart-outline" label="Reproduction" tone="pink" onPress={() => navigation.navigate('AiReport', { animalId: a.id, type: 'REPRODUCTION' })} />
+          ) : (
+            <Tile index={3} icon="chatbubbles-outline" label="Ask AI vet" tone="pink" onPress={() => navigation.navigate('Chat', { expert: 'GENERAL_VET', animalId: a.id })} />
+          )}
         </View>
       </Section>
 
       <Section title="Details">
-        <Card>
+        <Card index={0}>
           <Row label="Species / breed" value={`${titleCase(a.species)}${a.breed ? ` · ${a.breed}` : ''}`} />
           <Row label="Gender" value={titleCase(a.gender)} />
-          <Row label="Date of birth" value={a.dateOfBirth ? `${fmtDate(a.dateOfBirth)} (${fmtAge(a.ageMonths)})` : null} />
+          <Row label="Born" value={a.dateOfBirth ? `${fmtDate(a.dateOfBirth)} (${fmtAge(a.ageMonths)})` : null} />
           <Row label="Color" value={a.color} />
           <Row label="Mother (dam)" value={a.dam?.name} />
           <Row label="Father (sire)" value={a.sire?.name} />
@@ -84,27 +110,18 @@ export function OverviewTab({ detail, navigation }: { detail: AnimalDetail; navi
       </Section>
 
       {a.acquisitionType === 'PURCHASED' ? (
-        <Section title="🛒 Purchase">
-          <Card>
-            <Row label="Purchase date" value={fmtDate(a.purchaseDate)} />
-            <Row label="Price" value={fmtMoney(a.purchasePrice, a.purchaseCurrency)} />
+        <Section title="Purchase">
+          <Card tone="lime" index={0}>
+            <View style={[styles.row, { marginBottom: spacing.md }]}>
+              <Stat label="Paid" value={fmtMoney(a.purchasePrice, a.purchaseCurrency)} tone="white" />
+              <Stat label="Weight then" value={fmtKg(a.purchaseWeightKg)} tone="white" />
+            </View>
+            <Row label="Date" value={fmtDate(a.purchaseDate)} />
             <Row label="Bought from" value={a.purchaseSource} />
-            <Row label="Weight at purchase" value={fmtKg(a.purchaseWeightKg)} />
             <Row label="Days owned" value={a.daysOwned != null ? String(a.daysOwned) : null} />
             {a.purchasePrice && a.purchaseWeightKg ? (
               <Row label="Price per kg" value={fmtMoney(+(a.purchasePrice / a.purchaseWeightKg).toFixed(2), a.purchaseCurrency)} />
             ) : null}
-          </Card>
-        </Section>
-      ) : (
-        <Section title="Origin"><Card><Row label="Acquired" value={titleCase(a.acquisitionType)} /></Card></Section>
-      )}
-
-      {stats.lastHealthRecord ? (
-        <Section title="Last health record">
-          <Card>
-            <Text style={type.h3}>{stats.lastHealthRecord.title}</Text>
-            <Text style={type.small}>{titleCase(stats.lastHealthRecord.type)} · {fmtDate(stats.lastHealthRecord.recordedAt)}</Text>
           </Card>
         </Section>
       ) : null}
@@ -129,33 +146,35 @@ export function TimelineTab({ animalId, navigation }: { animalId: number; naviga
   return (
     <View>
       <Chips options={TIMELINE_FILTERS} value={filter} onChange={setFilter} />
-      <Button small variant="secondary" title="📝 Add note / feeding" onPress={() => navigation.navigate('AddNote', { animalId })} style={{ marginBottom: spacing.md }} />
+      <Button small variant="outline" icon="add" title="Note or feeding" onPress={() => navigation.navigate('AddNote', { animalId })} style={{ alignSelf: 'flex-start', marginBottom: spacing.lg }} />
       {q.isLoading ? <Loading /> : null}
-      {!q.isLoading && !items.length ? <Empty text="Nothing on the timeline yet." /> : null}
-      {items.map((a) => {
+      {!q.isLoading && !items.length ? <Empty icon="time-outline" text="Nothing on the timeline yet." /> : null}
+      {items.map((a, i) => {
         const month = new Date(a.occurredAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
         const header = month !== lastMonth ? month : null;
         lastMonth = month;
         const photoUrl = a.type === 'PHOTO' ? (a.metadata as { url?: string } | null)?.url : null;
         return (
-          <View key={a.id}>
-            {header ? <Text style={[type.h3, { marginTop: spacing.md, marginBottom: spacing.sm }]}>{header}</Text> : null}
+          <FadeIn key={a.id} index={i}>
+            {header ? <Text style={[type.h2, { marginTop: spacing.md, marginBottom: spacing.md }]}>{header}</Text> : null}
             <View style={{ flexDirection: 'row' }}>
-              <View style={{ alignItems: 'center', width: 36 }}>
-                <Text style={{ fontSize: 18 }}>{ACTIVITY_ICON[a.type]}</Text>
-                <View style={{ flex: 1, width: 2, backgroundColor: colors.border, marginTop: 4 }} />
+              <View style={{ alignItems: 'center', width: 44 }}>
+                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors[toneAt(i)] as string, alignItems: 'center', justifyContent: 'center' }}>
+                  <MIcon name={ACTIVITY_ICON[a.type]} size={18} />
+                </View>
+                <View style={{ flex: 1, width: 2, backgroundColor: colors.border, marginVertical: 4, borderRadius: 1 }} />
               </View>
-              <Card style={{ flex: 1 }}>
-                <Text style={type.small}>{fmtDateTime(a.occurredAt)}{a.user ? ` · ${a.user.name}` : ''}</Text>
-                <Text style={type.h3}>{a.title}</Text>
-                {a.description ? <Text style={[type.body, { marginTop: 4 }]}>{a.description}</Text> : null}
-                {photoUrl ? <Image source={{ uri: photoUrl }} style={{ height: 160, borderRadius: 8, marginTop: spacing.sm }} /> : null}
+              <Card style={{ flex: 1, marginLeft: 6, padding: 16 }}>
+                <Text style={type.tiny}>{fmtDateTime(a.occurredAt)}{a.user ? ` · ${a.user.name}` : ''}</Text>
+                <Text style={[type.h3, { marginTop: 2 }]}>{a.title}</Text>
+                {a.description ? <Text style={[type.small, { marginTop: 4, color: colors.text }]}>{a.description}</Text> : null}
+                {photoUrl ? <Image source={{ uri: photoUrl }} style={{ height: 170, borderRadius: 18, marginTop: spacing.md }} /> : null}
               </Card>
             </View>
-          </View>
+          </FadeIn>
         );
       })}
-      {q.hasNextPage ? <Button variant="ghost" title="Load more" loading={q.isFetchingNextPage} onPress={() => q.fetchNextPage()} /> : null}
+      {q.hasNextPage ? <Button variant="outline" title="Load more" loading={q.isFetchingNextPage} onPress={() => q.fetchNextPage()} /> : null}
     </View>
   );
 }
@@ -165,65 +184,87 @@ export function WeightTab({ animal, navigation }: { animal: Animal; navigation: 
   const qc = useQueryClient();
   const growth = useQuery({ queryKey: ['growth', animal.id], queryFn: () => weightsApi.growth(animal.id) });
   const list = useQuery({ queryKey: ['weights', animal.id], queryFn: () => weightsApi.list(animal.id) });
-  const del = useMutation({
-    mutationFn: (id: number) => weightsApi.remove(animal.id, id),
-    onSuccess: () => qc.invalidateQueries(),
-  });
+  const del = useMutation({ mutationFn: (id: number) => weightsApi.remove(animal.id, id), onSuccess: () => qc.invalidateQueries() });
   if (growth.isLoading) return <Loading />;
   if (growth.error) return <ErrorView message={errorMessage(growth.error)} onRetry={growth.refetch} />;
   const s = growth.data?.summary;
+  const months = growth.data?.months || [];
+  const weights = months.map((m) => m.weightKg).filter((w): w is number => w != null);
+  const lo = weights.length ? Math.max(0, Math.floor((Math.min(...weights) * 0.85) / 10) * 10) : 0;
+  const hi = weights.length ? Math.ceil((Math.max(...weights) * 1.05) / 10) * 10 : 10;
 
   return (
     <View>
-      <Button title="⚖️ Record weight" onPress={() => navigation.navigate('AddWeight', { animalId: animal.id })} />
+      <Button title="Record weight" icon="add" onPress={() => navigation.navigate('AddWeight', { animalId: animal.id })} />
       {s ? (
-        <>
-          <View style={[styles.row, { gap: spacing.sm, marginTop: spacing.md }]}>
-            <Stat label="Start" value={fmtKg(s.startKg)} hint={fmtDate(s.startDate)} />
-            <Stat label="Now" value={fmtKg(s.currentKg)} hint={fmtDate(s.currentDate)} />
-            <Stat label="Total gain" value={`${s.totalGainKg >= 0 ? '+' : ''}${s.totalGainKg} kg`} />
+        <FadeIn index={1}>
+          <View style={[styles.row, { marginTop: spacing.lg }]}>
+            <Stat label="Start" value={fmtKg(s.startKg)} hint={fmtDate(s.startDate)} tone="lavender" />
+            <Stat label="Now" value={fmtKg(s.currentKg)} hint={fmtDate(s.currentDate)} tone="sky" />
           </View>
-          <View style={[styles.row, { gap: spacing.sm, marginTop: spacing.sm }]}>
-            <Stat label="Avg daily gain" value={`${Math.round(s.avgDailyGainKg * 1000)} g`} />
-            <Stat label="Avg monthly" value={s.avgMonthlyGainKg != null ? `${s.avgMonthlyGainKg} kg` : '—'} />
-            <Stat label="Best month" value={s.bestMonth ? new Date(`${s.bestMonth}-01`).toLocaleDateString(undefined, { month: 'short', year: '2-digit' }) : '—'} />
+          <View style={[styles.row, { marginTop: spacing.md }]}>
+            <Stat label="Total gain" value={`${s.totalGainKg >= 0 ? '+' : ''}${s.totalGainKg} kg`} tone="lime" />
+            <Stat label="Daily gain" value={`${Math.round(s.avgDailyGainKg * 1000)} g`} tone="peach" />
+            <Stat label="Monthly" value={s.avgMonthlyGainKg != null ? `${s.avgMonthlyGainKg} kg` : '—'} tone="pink" />
           </View>
-        </>
+        </FadeIn>
       ) : null}
 
-      <Section title="Month-wise growth">
-        <Card>
-          <GrowthChart months={growth.data?.months || []} />
+      <FadeIn index={2}>
+        <Card style={{ marginTop: spacing.lg }}>
+          <View style={[styles.rowBetween, { marginBottom: spacing.lg }]}>
+            <Text style={type.h2}>Statistics</Text>
+            {s?.bestMonth ? <Badge text={`Best ${monthLabel(s.bestMonth)}`} light /> : null}
+          </View>
+          {weights.length ? (
+            <StackedBarChart
+              data={months.map((m) => ({
+                label: monthLabel(m.month),
+                values: [m.weightKg],
+                tooltip: m.changeKg != null ? `${m.changeKg >= 0 ? '+' : ''}${m.changeKg}` : m.weightKg ? `${Math.round(m.weightKg)}` : undefined,
+              }))}
+              seriesColors={[colors.lavenderStrong]}
+              min={lo}
+              max={hi}
+              height={200}
+              yTicks={4}
+              legend={['Month-end weight (kg)']}
+            />
+          ) : (
+            <Empty icon="barbell-outline" text="No weigh-ins yet." />
+          )}
         </Card>
-        {growth.data?.months.length ? (
-          <Card>
-            {[...growth.data.months].reverse().map((m) => (
-              <View key={m.month} style={[styles.rowBetween, { paddingVertical: 6 }]}>
-                <Text style={type.body}>{new Date(`${m.month}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
-                <Text style={type.body}>
-                  {m.weightKg != null ? fmtKg(m.weightKg) : 'no weigh-in'}
-                  {m.changeKg != null ? (
-                    <Text style={{ color: m.changeKg >= 0 ? colors.primary : colors.danger }}>{`  ${m.changeKg >= 0 ? '+' : ''}${m.changeKg} kg`}</Text>
-                  ) : null}
-                </Text>
+      </FadeIn>
+
+      <Section title="Month by month">
+        {[...months].reverse().map((m, i) => (
+          <Card key={m.month} index={i} style={{ paddingVertical: 14 }}>
+            <View style={styles.rowBetween}>
+              <Text style={type.body}>{new Date(`${m.month}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
+              <View style={styles.rowCenter}>
+                <Text style={[type.h3, { marginRight: spacing.sm }]}>{m.weightKg != null ? fmtKg(m.weightKg) : '—'}</Text>
+                {m.changeKg != null ? <Badge text={`${m.changeKg >= 0 ? '+' : ''}${m.changeKg}`} color={m.changeKg >= 0 ? colors.success : colors.danger} light /> : null}
               </View>
-            ))}
+            </View>
           </Card>
-        ) : null}
+        ))}
       </Section>
 
       <Section title="All weigh-ins">
         {[...(list.data || [])].reverse().map((w) => (
-          <Card key={w.id}>
-            <View style={styles.rowBetween}>
-              <View>
-                <Text style={type.h3}>{fmtKg(w.weightKg)}</Text>
-                <Text style={type.small}>{fmtDate(w.recordedAt)} · {titleCase(w.method)}{w.bodyConditionScore ? ` · BCS ${w.bodyConditionScore}` : ''}</Text>
-                {w.note ? <Text style={type.small}>{w.note}</Text> : null}
+          <Animated.View key={w.id} layout={LinearTransition.springify()} exiting={FadeOutLeft}>
+            <Card style={{ paddingVertical: 14 }}>
+              <View style={styles.rowBetween}>
+                <View>
+                  <Text style={type.h3}>{fmtKg(w.weightKg)}</Text>
+                  <Text style={type.tiny}>{fmtDate(w.recordedAt)} · {titleCase(w.method)}{w.bodyConditionScore ? ` · BCS ${w.bodyConditionScore}` : ''}</Text>
+                </View>
+                <PressableScale onPress={() => confirmDelete('this weight', () => del.mutate(w.id))}>
+                  <Icon name="trash-outline" size={18} color={colors.muted} />
+                </PressableScale>
               </View>
-              <Button small variant="ghost" title="Delete" onPress={() => confirmDelete('this weight', () => del.mutate(w.id))} />
-            </View>
-          </Card>
+            </Card>
+          </Animated.View>
         ))}
       </Section>
     </View>
@@ -237,29 +278,37 @@ export function HealthTab({ animalId, navigation }: { animalId: number; navigati
   const del = useMutation({ mutationFn: (id: number) => healthApi.remove(animalId, id), onSuccess: () => qc.invalidateQueries() });
   return (
     <View>
-      <Button title="🩺 Add health record" onPress={() => navigation.navigate('AddHealth', { animalId })} />
-      <Button small variant="ghost" title="Ask the medical expert →" onPress={() => navigation.navigate('Chat', { expert: 'MEDICAL', animalId })} style={{ marginTop: spacing.sm }} />
+      <View style={styles.row}>
+        <Button title="Add record" icon="add" onPress={() => navigation.navigate('AddHealth', { animalId })} style={{ flex: 1 }} />
+        <Button title="Ask expert" icon="sparkles-outline" variant="outline" onPress={() => navigation.navigate('Chat', { expert: 'MEDICAL', animalId })} />
+      </View>
       {q.isLoading ? <Loading /> : null}
-      {q.data && !q.data.length ? <Empty text="No health records yet." /> : null}
-      {q.data?.map((h) => (
-        <Card key={h.id} style={{ marginTop: spacing.md }}>
-          <View style={styles.rowBetween}>
-            <Badge text={titleCase(h.type)} color={h.type === 'ILLNESS' || h.type === 'INJURY' ? colors.danger : colors.info} />
-            {h.severity ? <Badge text={h.severity} color={riskColor(h.severity)} /> : null}
-          </View>
-          <Text style={[type.h3, { marginTop: 6 }]}>{h.title}</Text>
-          <Text style={type.small}>{fmtDate(h.recordedAt)}{h.vetName ? ` · ${h.vetName}` : ''}</Text>
-          {h.symptoms ? <Text style={type.body}>Symptoms: {h.symptoms}</Text> : null}
-          {h.diagnosis ? <Text style={type.body}>Diagnosis: {h.diagnosis}</Text> : null}
-          {h.treatment ? <Text style={type.body}>Treatment: {h.treatment}</Text> : null}
-          <Text style={type.small}>
-            {[h.temperatureC && `🌡 ${h.temperatureC}°C`, h.heartRateBpm && `❤️ ${h.heartRateBpm} bpm`, h.respiratoryRate && `🫁 ${h.respiratoryRate}/min`, h.cost != null && `Cost ${h.cost}`]
-              .filter(Boolean).join('  ')}
-          </Text>
-          {h.nextDueDate ? <Text style={[type.small, { color: colors.warning }]}>Next due {fmtDate(h.nextDueDate)}</Text> : null}
-          <Button small variant="ghost" title="Delete" onPress={() => confirmDelete('this record', () => del.mutate(h.id))} style={{ alignSelf: 'flex-end' }} />
-        </Card>
-      ))}
+      {q.data && !q.data.length ? <Empty icon="medkit-outline" text="No health records yet." /> : null}
+      <View style={{ marginTop: spacing.lg }}>
+        {q.data?.map((h, i) => (
+          <Card key={h.id} index={i} tone={h.type === 'ILLNESS' || h.type === 'INJURY' ? 'pink' : h.type === 'VACCINATION' ? 'lime' : 'white'}>
+            <View style={styles.rowBetween}>
+              <Badge text={titleCase(h.type)} />
+              {h.severity ? <Badge text={titleCase(h.severity)} color={riskColor(h.severity)} light /> : null}
+            </View>
+            <Text style={[type.h2, { marginTop: spacing.md }]}>{h.title}</Text>
+            <Text style={type.small}>{fmtDate(h.recordedAt)}{h.vetName ? ` · ${h.vetName}` : ''}</Text>
+            {h.symptoms ? <Text style={[type.body, { marginTop: 6 }]}><Text style={{ fontWeight: '700' }}>Symptoms </Text>{h.symptoms}</Text> : null}
+            {h.diagnosis ? <Text style={type.body}><Text style={{ fontWeight: '700' }}>Diagnosis </Text>{h.diagnosis}</Text> : null}
+            {h.treatment ? <Text style={type.body}><Text style={{ fontWeight: '700' }}>Treatment </Text>{h.treatment}</Text> : null}
+            <View style={[styles.rowCenter, { gap: 6, marginTop: spacing.md, flexWrap: 'wrap' }]}>
+              {h.temperatureC ? <Badge text={`${h.temperatureC}°C`} color={h.temperatureC >= 40 ? colors.danger : colors.ink} light /> : null}
+              {h.heartRateBpm ? <Badge text={`${h.heartRateBpm} bpm`} light /> : null}
+              {h.respiratoryRate ? <Badge text={`${h.respiratoryRate}/min`} light /> : null}
+              {h.cost != null ? <Badge text={`Cost ${h.cost}`} light /> : null}
+              {h.nextDueDate ? <Badge text={`Next ${fmtDate(h.nextDueDate)}`} color={colors.warning} light /> : null}
+            </View>
+            <PressableScale onPress={() => confirmDelete('this record', () => del.mutate(h.id))} style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}>
+              <Icon name="trash-outline" size={18} color={colors.muted} />
+            </PressableScale>
+          </Card>
+        ))}
+      </View>
     </View>
   );
 }
@@ -269,26 +318,43 @@ export function MedicineTab({ animalId, navigation }: { animalId: number; naviga
   const q = useQuery({ queryKey: ['meds', animalId], queryFn: () => medsApi.list(animalId) });
   return (
     <View>
-      <Button title="💊 Start medicine course" onPress={() => navigation.navigate('AddMedication', { animalId })} />
+      <Button title="Start medicine course" icon="add" onPress={() => navigation.navigate('AddMedication', { animalId })} />
       {q.isLoading ? <Loading /> : null}
-      {q.data && !q.data.length ? <Empty text="No medicines recorded." /> : null}
-      {q.data?.map((m) => (
-        <Card key={m.id} style={{ marginTop: spacing.md }} onPress={() => navigation.navigate('MedicationDetail', { animalId, medicationId: m.id })}>
-          <View style={styles.rowBetween}>
-            <Text style={type.h3}>{m.name}</Text>
-            <Badge text={m.status} color={m.status === 'ACTIVE' ? colors.primary : colors.muted} />
-          </View>
-          <Text style={type.small}>{m.dosage} · {titleCase(m.route)} · every {m.intervalHours}h{m.purpose ? ` · ${m.purpose}` : ''}</Text>
-          {m.nextDose ? <Text style={[type.body, { marginTop: 4 }]}>Next: {fmtDateTime(m.nextDose.scheduledAt)} ({relative(m.nextDose.scheduledAt)})</Text> : null}
-          {m.stats ? (
-            <Text style={type.small}>
-              Given {m.stats.taken} · skipped {m.stats.skipped} · missed {m.stats.missed} · left {m.stats.remaining}
-              {m.stats.adherencePct != null ? ` · ${m.stats.adherencePct}% on time` : ''}
-            </Text>
-          ) : null}
-          {m.inWithdrawal ? <Text style={[type.small, { color: colors.danger }]}>⚠️ Withdrawal until {fmtDate(m.withdrawalEndsAt)} - do not sell milk/meat</Text> : null}
-        </Card>
-      ))}
+      {q.data && !q.data.length ? <Empty icon="medkit-outline" text="No medicines recorded." /> : null}
+      <View style={{ marginTop: spacing.lg }}>
+        {q.data?.map((m, i) => {
+          const active = m.status === 'ACTIVE';
+          const done = (m.stats?.taken || 0) + (m.stats?.skipped || 0);
+          return (
+            <Card key={m.id} index={i} tone={active ? toneAt(i) : 'white'} onPress={() => navigation.navigate('MedicationDetail', { animalId, medicationId: m.id })}>
+              <View style={styles.rowBetween}>
+                <View style={styles.rowCenter}>
+                  <View style={styles.iconCircle}><MIcon name="pill" size={18} /></View>
+                  <Text style={[type.h3, { marginLeft: spacing.md }]}>{m.name}</Text>
+                </View>
+                <Badge text={active ? `${m.stats?.adherencePct ?? 100}% on time` : titleCase(m.status)} color={active ? colors.ink : colors.muted} />
+              </View>
+              <Text style={[type.small, { marginTop: spacing.md }]}>{m.dosage} · {titleCase(m.route)} · every {m.intervalHours}h{m.purpose ? ` · ${m.purpose}` : ''}</Text>
+              {m.stats ? (
+                <>
+                  <View style={[styles.row, { alignItems: 'flex-end', marginVertical: spacing.md }]}>
+                    <Text style={[type.number, { fontSize: 38, lineHeight: 42 }]}>{m.stats.taken}</Text>
+                    <Text style={[type.small, { marginBottom: 6 }]}>/ {m.stats.total} doses given</Text>
+                  </View>
+                  <SegmentMeter value={done} max={Math.max(m.stats.total, 1)} segments={Math.min(Math.max(m.stats.total, 4), 10)} tone={active ? toneAt(i) : 'white'} height={30} />
+                </>
+              ) : null}
+              {m.nextDose ? <Text style={[type.body, { marginTop: spacing.md }]}>Next {fmtDateTime(m.nextDose.scheduledAt)} · {relative(m.nextDose.scheduledAt)}</Text> : null}
+              {m.inWithdrawal ? (
+                <View style={[styles.rowCenter, { marginTop: spacing.sm }]}>
+                  <Icon name="warning-outline" size={16} color={colors.danger} />
+                  <Text style={[type.small, { color: colors.danger, marginLeft: 6 }]}>Withdrawal until {fmtDate(m.withdrawalEndsAt)} - no milk/meat sale</Text>
+                </View>
+              ) : null}
+            </Card>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -300,49 +366,63 @@ export function BreedingTab({ animal, navigation }: { animal: Animal; navigation
   const del = useMutation({ mutationFn: (id: number) => reproductionApi.remove(animal.id, id), onSuccess: () => qc.invalidateQueries() });
   if (q.isLoading) return <Loading />;
   const s = q.data?.summary;
-  const statusColor = s?.status === 'PREGNANT' ? colors.accent : s?.status === 'SERVED' ? colors.info : colors.muted;
+  const gestationDone = s?.gestationDays && s.daysToDue != null ? Math.max(0, s.gestationDays - s.daysToDue) : 0;
   return (
     <View>
       {s ? (
-        <Card>
+        <Card tone={s.status === 'PREGNANT' ? 'peach' : s.status === 'SERVED' ? 'sky' : 'white'} index={0}>
           <View style={styles.rowBetween}>
-            <Text style={type.h3}>Reproductive status</Text>
-            <Badge text={s.status} color={statusColor} />
+            <View style={styles.rowCenter}>
+              <View style={styles.iconCircle}><MIcon name="heart-pulse" size={18} /></View>
+              <Text style={[type.h3, { marginLeft: spacing.md }]}>Reproductive status</Text>
+            </View>
+            <Badge text={titleCase(s.status)} />
           </View>
-          {s.expectedDueDate ? (
-            <Text style={[type.body, { marginTop: 6 }]}>
-              Expected due {fmtDate(s.expectedDueDate)}{s.daysToDue != null ? ` · ${s.daysToDue} days to go` : ''}
-            </Text>
-          ) : null}
-          <Text style={type.small}>
-            Births {s.totalBirths} · offspring {s.totalOffspring}{s.lastBirthDate ? ` · last ${fmtDate(s.lastBirthDate)}` : ''}
-            {s.gestationDays ? ` · gestation ~${s.gestationDays} days` : ''}
+          {s.expectedDueDate && s.daysToDue != null ? (
+            <>
+              <View style={[styles.row, { alignItems: 'flex-end', marginVertical: spacing.lg }]}>
+                <Text style={type.number}>{s.daysToDue}</Text>
+                <Text style={[type.small, { marginBottom: 8 }]}>days to due · {fmtDate(s.expectedDueDate)}</Text>
+              </View>
+              {s.gestationDays ? <SegmentMeter value={gestationDone} max={s.gestationDays} segments={9} tone="peach" /> : null}
+            </>
+          ) : (
+            <Text style={[type.body, { marginTop: spacing.md }]}>Open - record heat or service to start tracking.</Text>
+          )}
+          <Text style={[type.small, { marginTop: spacing.md }]}>
+            {s.totalBirths} births · {s.totalOffspring} offspring{s.lastBirthDate ? ` · last ${fmtDate(s.lastBirthDate)}` : ''}{s.gestationDays ? ` · gestation ~${s.gestationDays}d` : ''}
           </Text>
         </Card>
       ) : null}
-      <Button title="🧬 Record heat / service / check / birth" onPress={() => navigation.navigate('AddReproduction', { animalId: animal.id })} />
-      <Button small variant="ghost" title="Ask the animal gynecologist →" onPress={() => navigation.navigate('Chat', { expert: 'GYNECOLOGIST', animalId: animal.id })} style={{ marginTop: spacing.sm }} />
-      {q.data?.items.map((r) => (
-        <Card key={r.id} style={{ marginTop: spacing.md }}>
-          <View style={styles.rowBetween}>
-            <Text style={type.h3}>{titleCase(r.eventType)}</Text>
-            {r.pregnancyResult ? <Badge text={r.pregnancyResult} color={r.pregnancyResult === 'POSITIVE' ? colors.primary : colors.muted} /> : null}
-          </View>
-          <Text style={type.small}>{fmtDate(r.eventDate)}{r.sireInfo ? ` · Sire: ${r.sireInfo}` : ''}</Text>
-          {r.expectedDueDate ? <Text style={type.body}>Due {fmtDate(r.expectedDueDate)}</Text> : null}
-          {r.offspringCount != null ? <Text style={type.body}>Offspring: {r.offspringCount}</Text> : null}
-          {r.complications ? <Text style={[type.body, { color: colors.danger }]}>Complications: {r.complications}</Text> : null}
-          {r.notes ? <Text style={type.small}>{r.notes}</Text> : null}
-          <Button small variant="ghost" title="Delete" onPress={() => confirmDelete('this event', () => del.mutate(r.id))} style={{ alignSelf: 'flex-end' }} />
-        </Card>
-      ))}
+      <View style={styles.row}>
+        <Button title="Record event" icon="add" onPress={() => navigation.navigate('AddReproduction', { animalId: animal.id })} style={{ flex: 1 }} />
+        <Button title="Gynecologist" icon="sparkles-outline" variant="outline" onPress={() => navigation.navigate('Chat', { expert: 'GYNECOLOGIST', animalId: animal.id })} />
+      </View>
+      <View style={{ marginTop: spacing.lg }}>
+        {q.data?.items.map((r, i) => (
+          <Card key={r.id} index={i + 1}>
+            <View style={styles.rowBetween}>
+              <Text style={type.h3}>{titleCase(r.eventType)}</Text>
+              {r.pregnancyResult ? <Badge text={titleCase(r.pregnancyResult)} color={r.pregnancyResult === 'POSITIVE' ? colors.success : colors.muted} light /> : null}
+            </View>
+            <Text style={type.small}>{fmtDate(r.eventDate)}{r.sireInfo ? ` · Sire: ${r.sireInfo}` : ''}</Text>
+            {r.expectedDueDate ? <Text style={[type.body, { marginTop: 4 }]}>Due {fmtDate(r.expectedDueDate)}</Text> : null}
+            {r.offspringCount != null ? <Text style={type.body}>Offspring: {r.offspringCount}</Text> : null}
+            {r.complications ? <Text style={[type.body, { color: colors.danger }]}>Complications: {r.complications}</Text> : null}
+            {r.notes ? <Text style={type.small}>{r.notes}</Text> : null}
+            <PressableScale onPress={() => confirmDelete('this event', () => del.mutate(r.id))} style={{ alignSelf: 'flex-end' }}>
+              <Icon name="trash-outline" size={18} color={colors.muted} />
+            </PressableScale>
+          </Card>
+        ))}
+      </View>
     </View>
   );
 }
 
 // ---------------------------------------------------------------- Photos
-const GAP = 6;
-const SIZE = (Dimensions.get('window').width - spacing.lg * 2 - GAP * 2) / 3;
+const GAP = 8;
+const SIZE = (Dimensions.get('window').width - 40 - GAP * 2) / 3;
 
 export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: Nav }) {
   const qc = useQueryClient();
@@ -354,11 +434,7 @@ export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: 
     if (res.didCancel || !asset?.uri) return;
     setUploading(true);
     try {
-      await photosApi.upload(animal.id, {
-        uri: asset.uri,
-        type: asset.type || 'image/jpeg',
-        name: asset.fileName || `photo-${Date.now()}.jpg`,
-      });
+      await photosApi.upload(animal.id, { uri: asset.uri, type: asset.type || 'image/jpeg', name: asset.fileName || `photo-${Date.now()}.jpg` });
       qc.invalidateQueries();
     } catch (e) {
       Alert.alert('Upload failed', errorMessage(e));
@@ -371,40 +447,46 @@ export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: 
   const onPhoto = (p: Photo) =>
     Alert.alert(p.caption || fmtDate(p.takenAt), p.weightKgAtTime ? `Weight at the time: ${fmtKg(p.weightKgAtTime)}` : undefined, [
       { text: 'Set as profile photo', onPress: () => photosApi.setProfile(animal.id, p.id).then(() => qc.invalidateQueries()) },
-      { text: '🤖 AI photo assessment', onPress: () => navigation.navigate('AiReport', { animalId: animal.id, type: 'PHOTO', photoId: p.id }) },
+      { text: 'AI photo assessment', onPress: () => navigation.navigate('AiReport', { animalId: animal.id, type: 'PHOTO', photoId: p.id }) },
       { text: 'Delete', style: 'destructive', onPress: () => confirmDelete('this photo', () => photosApi.remove(animal.id, p.id).then(() => qc.invalidateQueries())) },
       { text: 'Close', style: 'cancel' },
     ]);
 
-  // Group by month to show how the animal changed over time.
   const groups = new Map<string, Photo[]>();
   q.data?.forEach((p) => {
     const k = new Date(p.takenAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     groups.set(k, [...(groups.get(k) || []), p]);
   });
 
+  let n = 0;
   return (
     <View>
-      <View style={[styles.row, { gap: spacing.sm }]}>
-        <Button title="📷 Camera" style={{ flex: 1 }} loading={uploading} onPress={() => launchCamera(opts, handlePick)} />
-        <Button title="🖼 Gallery" variant="secondary" style={{ flex: 1 }} disabled={uploading} onPress={() => launchImageLibrary(opts, handlePick)} />
+      <View style={styles.row}>
+        <Button title="Camera" icon="camera-outline" style={{ flex: 1 }} loading={uploading} onPress={() => launchCamera(opts, handlePick)} />
+        <Button title="Gallery" icon="images-outline" variant="outline" style={{ flex: 1 }} disabled={uploading} onPress={() => launchImageLibrary(opts, handlePick)} />
       </View>
       {q.isLoading ? <Loading /> : null}
-      {q.data && !q.data.length ? <Empty text="No photos yet. Take one every month to see growth over time." /> : null}
+      {q.data && !q.data.length ? <Empty icon="camera-outline" text="No photos yet. Take one every month to see the change over time." /> : null}
       {[...groups.entries()].map(([month, photos]) => (
         <View key={month}>
-          <Text style={[type.h3, { marginTop: spacing.lg, marginBottom: spacing.sm }]}>{month}</Text>
+          <Text style={[type.h2, { marginTop: spacing.xl, marginBottom: spacing.md }]}>{month}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
             {photos.map((p) => (
-              <Pressable key={p.id} onPress={() => onPhoto(p)}>
-                <Image source={{ uri: p.url }} style={{ width: SIZE, height: SIZE, borderRadius: 8, backgroundColor: colors.border }} />
-                {p.weightKgAtTime ? (
-                  <Text style={{ position: 'absolute', bottom: 4, left: 4, color: colors.white, fontSize: 11, fontWeight: '700', textShadowColor: '#000', textShadowRadius: 3 }}>
-                    {Math.round(p.weightKgAtTime)} kg
-                  </Text>
-                ) : null}
-                {animal.profilePhotoUrl === p.url ? <Text style={{ position: 'absolute', top: 4, right: 6 }}>⭐</Text> : null}
-              </Pressable>
+              <Animated.View key={p.id} entering={ZoomIn.delay(Math.min(n++, 12) * 50).springify()}>
+                <PressableScale onPress={() => onPhoto(p)} scaleTo={0.94}>
+                  <Image source={{ uri: p.url }} style={{ width: SIZE, height: SIZE, borderRadius: 20, backgroundColor: colors.border }} />
+                  {p.weightKgAtTime ? (
+                    <View style={{ position: 'absolute', bottom: 6, left: 6 }}>
+                      <Badge text={`${Math.round(p.weightKgAtTime)} kg`} />
+                    </View>
+                  ) : null}
+                  {animal.profilePhotoUrl === p.url ? (
+                    <View style={{ position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: 12, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name="star" size={13} color={colors.white} />
+                    </View>
+                  ) : null}
+                </PressableScale>
+              </Animated.View>
             ))}
           </View>
         </View>

@@ -1,12 +1,45 @@
 import { Platform } from 'react-native';
+import * as Keychain from 'react-native-keychain';
 
 /**
  * API base URL.
- * - iOS simulator: localhost works.
- * - Android emulator: 10.0.2.2 is the host machine.
- * - Physical device: set this to your computer's LAN IP, e.g. http://192.168.1.20:4000
- *   (and set PUBLIC_BASE_URL in backend/.env to the same host so photo URLs resolve).
+ * - Dev builds: iOS simulator uses localhost, Android emulator uses 10.0.2.2 (the host machine).
+ * - Release builds (the shareable APK): default to the dev machine's LAN address so a phone
+ *   on the same Wi-Fi can reach the local backend. Change RELEASE_API_URL for production
+ *   (HTTPS), or change it at runtime from the "Server" setting on the login screen.
  */
 const DEV_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000';
+export const RELEASE_API_URL = 'http://192.168.100.191:4000';
+export const DEFAULT_API_URL = __DEV__ ? DEV_HOST : RELEASE_API_URL;
 
-export const API_URL = __DEV__ ? DEV_HOST : 'https://api.your-domain.com';
+const SERVICE = 'animal-tracker-server';
+let current = DEFAULT_API_URL;
+
+export const getApiUrl = () => current;
+
+/** Load a server URL the user saved earlier (falls back to the default). */
+export async function loadApiUrl(): Promise<string> {
+  try {
+    const saved = await Keychain.getGenericPassword({ service: SERVICE });
+    if (saved && saved.password) current = saved.password;
+  } catch {
+    /* keep default */
+  }
+  return current;
+}
+
+export const normalizeApiUrl = (url: string) => url.trim().replace(/\/+$/, '').replace(/\/api$/, '');
+
+export async function setApiUrl(url: string | null) {
+  if (!url) {
+    current = DEFAULT_API_URL;
+    await Keychain.resetGenericPassword({ service: SERVICE });
+    return current;
+  }
+  current = normalizeApiUrl(url);
+  await Keychain.setGenericPassword('server', current, { service: SERVICE });
+  return current;
+}
+
+// Kept for older imports; prefer getApiUrl() so runtime changes apply.
+export const API_URL = DEFAULT_API_URL;

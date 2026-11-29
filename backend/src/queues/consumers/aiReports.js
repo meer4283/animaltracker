@@ -27,21 +27,24 @@ async function handleAiReport({ reportId }, { attempts, maxAttempts }) {
   if (!claimed.count && report.status === 'PROCESSING' && attempts === 1) return;
 
   try {
-    const { report: result, model, usage } = await runAnalysis({
+    const { report: result, model, usage, provider, fellBack } = await runAnalysis({
       type: report.type,
       animalId: report.animalId,
       question: report.question,
       photo: report.photo,
       photoPath: report.photo ? pathFromUrl(report.photo.url) : null,
+      provider: report.provider || undefined,
     });
 
     await prisma.aiReport.update({
       where: { id: reportId },
       data: {
         status: 'COMPLETED',
+        provider,
+        model,
         riskLevel: result.riskLevel,
         summary: result.summary,
-        result: { ...result, model, usage },
+        result: { ...result, provider, model, usage, fellBack },
         error: null,
         completedAt: new Date(),
       },
@@ -67,7 +70,7 @@ async function handleAiReport({ reportId }, { attempts, maxAttempts }) {
     });
     logger.info({ reportId, risk: result.riskLevel }, 'AI report completed');
   } catch (err) {
-    const retry = isRetryable(err) && attempts < maxAttempts;
+    const retry = isRetryable(err, err.provider) && attempts < maxAttempts;
     await prisma.aiReport.update({
       where: { id: reportId },
       data: { status: retry ? 'QUEUED' : 'FAILED', error: String(err.message).slice(0, 2000) },

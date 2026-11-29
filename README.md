@@ -6,7 +6,8 @@ A full-stack livestock and pet tracking app:
 - **API:** Node.js + Express, in `backend/`
 - **Database:** MySQL 8. **Prisma** handles queries and **Sequelize CLI** handles migrations and seeders.
 - **Queues:** RabbitMQ (alerts, push delivery, AI analysis jobs, domain events)
-- **AI:** Claude (`claude-opus-5-5`) acting as five experts: General Vet, Medicine Expert, Animal Gynecologist, Nutritionist and Growth Analyst
+- **AI:** two providers, **Anthropic Claude** (`claude-opus-5-5`) and **OpenAI** (`gpt-5.5`, Responses API), acting as five experts: General Vet, Medicine Expert, Animal Gynecologist, Nutritionist and Growth Analyst. You can switch between them in the app, and the server falls back to the other one automatically.
+- **UI:** a pastel card design with React Native Vector Icons (Ionicons + Material Design Icons) and Reanimated 4 animations
 
 ## Features
 
@@ -126,7 +127,7 @@ Next, update `prisma/schema.prisma` to match. Either edit it by hand or run `npm
 npm run prisma:generate
 ```
 
-To check that the two schemas still match, this should show only foreign-key and index-name differences:
+To check that the two schemas still match, run the command below. The only differences it should show are foreign-key and index names, `updated_at` defaults (Prisma sets those itself) and the Sequelize bookkeeping tables:
 
 ```bash
 npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script
@@ -154,18 +155,89 @@ All routes are under `/api` and need `Authorization: Bearer <accessToken>`, exce
 | `GET /ai/experts` · `GET/POST /ai/conversations` · `POST /ai/conversations/:id/messages` | AI expert chat |
 | `POST /ai/reports` (202, queued) · `GET /ai/reports/:id` | AI analyzer |
 
+## AI providers (Anthropic + OpenAI)
+
+Set either key or both in `backend/.env`:
+
+| Variable | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY`, `AI_MODEL` | Claude (default `claude-opus-5-5`) |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI (default `gpt-5.5`; use any Responses API model your account has) |
+| `AI_PROVIDER` | Default provider when the app doesn't choose one: `anthropic` or `openai` |
+| `AI_FALLBACK` | `true` (default): if one provider is down, rate-limited or declines, retry once on the other |
+
+- In the app, the **Claude / OpenAI** switch on the AI Vet tab, in each chat, before a report, and on Profile picks the provider. A provider without a key shows as "off".
+- Each AI answer and report records which provider and model actually produced it (`ai_messages.provider/model`, `ai_reports.provider/model`, added by migration `20261129000006`). The app shows this under every answer.
+- The code lives in `backend/src/services/ai/`: `client.js` is the router, and each provider has its own file in `providers/` (`anthropic.js`, `openai.js`). OpenAI calls use `store: false`, so animal records are not kept on OpenAI's side. Report JSON is enforced with strict JSON schema on both providers.
+- Unit tests in `backend/test/ai-providers.test.js` cover provider selection, fallback, and converting requests to the OpenAI format. They make no network calls.
+
+## UI and animations
+
+- **Design:** dotted paper background, pastel rounded cards, black pill buttons, round icon buttons, and mixed light/bold headlines.
+- **Icons:** `@react-native-vector-icons/ionicons` for the app's controls and `@react-native-vector-icons/material-design-icons` for animals, medicine and breeding. The fonts are bundled through autolinking, and iOS lists them under `UIAppFonts` in Info.plist.
+- **Motion (Reanimated 4 + worklets):**
+  - Onboarding is story style: progress bars fill, the background colour blends between slides, and text and illustration move at different speeds as you swipe.
+  - The floating tab bar has a sliding "lens" behind the active tab.
+  - Segmented tabs have a sliding indicator.
+  - Buttons spring when pressed, and list items fade in one after another.
+  - Meter blocks pop in, chart bars grow with springs, and numbers count up.
+  - The animal page header shrinks and fades as you scroll.
+  - Doodle illustrations float, and chat shows typing dots while waiting.
+  - Loading states use skeleton placeholders.
+
 ## AI notes
 
-- The model is set by `AI_MODEL` (default `claude-opus-5-5`). Calls are streamed, and replies use effort `medium` for chat and `high` for reports.
+- Claude: the model is set by `AI_MODEL` (default `claude-opus-5-5`). Calls are streamed, and replies use effort `medium` for chat and `high` for reports. OpenAI uses the same effort levels as `reasoning.effort` on reasoning models.
 - **Server-side refusal fallback** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) is on for models that support it. If you would rather a declined request just return an error, remove it in `backend/src/services/ai/client.js`.
 - Each expert's system prompt is cached. The animal's record goes in a separate system block.
 - Reports use **structured outputs** (a JSON schema) so the app can show the results reliably.
-- AI calls are limited to 60 per user per hour. Without `ANTHROPIC_API_KEY`, the AI endpoints return 503 and everything else keeps working.
+- AI calls are limited to 60 per user per hour. With neither key set, the AI endpoints return 503 and everything else keeps working.
 - AI advice is shown with a reminder that it does not replace a veterinary examination.
 
 ## Push notifications
 
 `backend/src/queues/consumers/notifications.js` has a `pushProvider` hook that only logs for now. Connect FCM or APNs there (for example with `firebase-admin`) and add `@react-native-firebase/messaging` to the app so it registers device tokens with `POST /api/auth/device-tokens`. Until then, alerts reach the phone in two ways: in-app (the Alerts tab, polled every minute) and through local alarms for medicine doses.
+
+## Deploying the API on Dokploy
+
+`backend/Dockerfile` builds the API only (no mobile app). On start the container
+waits for MySQL, runs the Sequelize migrations, then starts the API and the
+background worker (RabbitMQ consumers + dose alert scheduler).
+
+1. **Create MySQL and RabbitMQ** in the Dokploy project (Databases → MySQL; RabbitMQ
+   as a Docker image `rabbitmq:3.13-management` or a template). Note the internal hostnames.
+2. **Create an Application** from this repo:
+   - Build type: **Dockerfile**
+   - Dockerfile path: `backend/Dockerfile`, Docker context path: `backend`
+   - Port: **4000**
+3. **Environment** (Environment tab):
+   ```env
+   DATABASE_URL=mysql://USER:PASSWORD@MYSQL_HOST:3306/animal_tracker
+   RABBITMQ_URL=amqp://USER:PASSWORD@RABBITMQ_HOST:5672
+   JWT_ACCESS_SECRET=<64+ random chars>
+   JWT_REFRESH_SECRET=<different 64+ random chars>
+   PUBLIC_BASE_URL=https://api.your-domain.com
+   AI_PROVIDER=anthropic
+   ANTHROPIC_API_KEY=
+   OPENAI_API_KEY=
+   ```
+   Generate secrets with `openssl rand -hex 48`. Special characters in the DB password must be URL-encoded.
+4. **Volume** (Advanced → Mounts): volume mount at `/app/uploads` so animal photos survive redeploys.
+5. **Domain**: add your domain → container port 4000, enable HTTPS. Health check path: `/health`.
+6. Deploy, then set the mobile app's server to `https://api.your-domain.com`
+   (Server pill on the login screen, or `RELEASE_API_URL` in `mobile/src/config.ts`).
+
+Optional variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PROCESS_TYPE` | `all` | `all` = API + worker in one container, `api` or `worker` to split them into two Dokploy apps from the same image |
+| `RUN_MIGRATIONS` | `true` | Run `sequelize-cli db:migrate` on start (skipped for `worker`) |
+| `RUN_SEED` | `false` | Load the demo user/animals once (`demo@animaltracker.app` / `Demo1234`) - don't leave on in production |
+| `MIGRATION_RETRIES` | `20` | Attempts (3 s apart) while waiting for MySQL |
+
+`DB_HOST`/`DB_USER`/... are optional in Docker: the migration config reads them from `DATABASE_URL`.
+If you split API and worker, run only **one** worker so scheduled alerts aren't sent twice.
 
 ## Production checklist
 

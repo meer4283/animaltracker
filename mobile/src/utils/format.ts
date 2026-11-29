@@ -38,8 +38,3 @@ export const relative = (d: string) => {
 
 export const titleCase = (s: string) =>
   s.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-
-export const SPECIES_EMOJI: Record<string, string> = {
-  COW: '🐄', BUFFALO: '🐃', GOAT: '🐐', SHEEP: '🐑', CAMEL: '🐪', HORSE: '🐎',
-  DONKEY: '🫏', DOG: '🐕', CAT: '🐈', POULTRY: '🐓', RABBIT: '🐇', OTHER: '🐾',
-};

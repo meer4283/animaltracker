@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { useQueryClient } from '@tanstack/react-query';
 import { setSessionExpiredHandler, tokenStore } from '../api/client';
 import { authApi } from '../api/endpoints';
+import { loadApiUrl } from '../config';
 import type { AuthResponse, User } from '../api/types';
 
 type AuthState = {
@@ -29,6 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSessionExpiredHandler(clearSession);
     (async () => {
       try {
+        await loadApiUrl();
         const tokens = await tokenStore.load();
         if (tokens) setUser(await authApi.me()); // interceptor refreshes if access token expired
       } catch {

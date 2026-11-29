@@ -4,9 +4,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { animalsApi, healthApi, medsApi, reproductionApi, weightsApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
 import type { AcquisitionType, Gender, HealthType, MedRoute, ReproEvent, Species } from '../api/types';
-import { Button, Card, Chips, DateField, Field, Loading, Screen, Section, Toggle, styles } from '../components/UI';
+import {
+  BackBar, Badge, Button, Card, Chips, DateField, FadeIn, Field, Loading, RichTitle, Screen, Section, SegmentMeter, Toggle, styles,
+} from '../components/UI';
+import { Icon, MIcon } from '../components/Icon';
+import Animated, { FadeOutLeft, LinearTransition } from 'react-native-reanimated';
 import { syncDoseAlerts } from '../services/localAlerts';
 import { colors, spacing, type } from '../theme';
+
+function FormHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <>
+      <BackBar onBack={onBack} />
+      <FadeIn style={{ marginBottom: spacing.xl }}>
+        <RichTitle text={title} size={34} />
+      </FadeIn>
+    </>
+  );
+}
 import { confirmDelete } from '../utils/confirm';
 import { fmtDateTime, relative, titleCase } from '../utils/format';
 import type { ScreenProps } from '../navigation/types';
@@ -91,6 +106,7 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
   if (editId && existing.isLoading) return <Loading />;
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={editId ? 'Edit **animal**' : 'Add a new\n**animal**'} />
       <Field label="Name *" value={f.name} onChangeText={set('name')} />
       <Field label="Tag / ear-tag number" value={f.tagNumber} onChangeText={set('tagNumber')} />
       <Chips label="Species" options={SPECIES} value={species} onChange={setSpecies} />
@@ -101,7 +117,10 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
       <Chips label="How was it acquired?" options={ACQ} value={acq} onChange={setAcq} />
       {acq === 'PURCHASED' ? (
         <Card>
-          <Text style={[type.h3, { marginBottom: spacing.md }]}>🛒 Purchase details</Text>
+          <View style={[styles.rowCenter, { marginBottom: spacing.lg }]}>
+            <View style={styles.iconCircle}><MIcon name="cart-outline" size={18} /></View>
+            <Text style={[type.h3, { marginLeft: spacing.md }]}>Purchase details</Text>
+          </View>
           <DateField label="Purchase date" value={purchaseDate} onChange={setPurchaseDate} optional />
           <View style={[styles.row, { gap: spacing.sm }]}>
             <View style={{ flex: 2 }}><Field label="Price" value={f.purchasePrice} onChangeText={set('purchasePrice')} keyboardType="decimal-pad" /></View>
@@ -140,6 +159,7 @@ export function AddWeightScreen({ route, navigation }: ScreenProps<'AddWeight'>)
   );
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={'Record\n**weight**'} />
       <Field label="Weight (kg) *" value={kg} onChangeText={setKg} keyboardType="decimal-pad" autoFocus />
       <Chips label="Method" options={['SCALE', 'TAPE', 'ESTIMATE'] as const} value={method} onChange={setMethod} />
       <DateField label="Date" value={at} onChange={setAt} mode="datetime" />
@@ -172,6 +192,7 @@ export function AddHealthScreen({ route, navigation }: ScreenProps<'AddHealth'>)
   );
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={'New **health**\nrecord'} />
       <Chips label="Type" options={HEALTH_TYPES} value={t} onChange={setT} />
       <Field label="Title" placeholder={titleCase(t)} value={f.title} onChangeText={set('title')} />
       <DateField label="Date" value={at} onChange={setAt} mode="datetime" />
@@ -226,6 +247,7 @@ export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedic
   );
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={'Start a\n**medicine** course'} />
       <Field label="Medicine name *" value={f.name} onChangeText={set('name')} placeholder="e.g. Oxytetracycline LA" />
       <Field label="Dose *" value={f.dosage} onChangeText={set('dosage')} placeholder="e.g. 10 ml or 20 mg/kg" />
       <Chips label="Route" options={ROUTES} value={routeType} onChange={setRouteType} labels={ROUTE_LABELS} />
@@ -238,7 +260,7 @@ export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedic
       <Field label="Meat/milk withdrawal (days)" value={f.withdrawalDays} onChangeText={set('withdrawalDays')} keyboardType="number-pad" />
       <Field label="Prescribed by" value={f.prescribedBy} onChangeText={set('prescribedBy')} />
       <Field label="Instructions" value={f.instructions} onChangeText={set('instructions')} multiline />
-      <Toggle label="🔔 Dose alerts" value={alerts} onChange={setAlerts} />
+      <Toggle icon="notifications-outline" label="Dose alerts" value={alerts} onChange={setAlerts} />
       <Button
         title="Start course"
         loading={save.isPending}
@@ -267,52 +289,68 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
   useEffect(() => navigation.setOptions({ title: q.data?.medication.name || 'Medicine' }), [navigation, q.data]);
   if (q.isLoading || !q.data) return <Loading />;
   const { medication: m, doses, stats } = q.data;
-  const statusColor = { PENDING: colors.muted, TAKEN: colors.primary, SKIPPED: colors.warning, MISSED: colors.danger };
+  const statusColor = { PENDING: colors.muted, TAKEN: colors.success, SKIPPED: colors.warning, MISSED: colors.danger };
+  const statusIcon = { PENDING: 'time-outline', TAKEN: 'checkmark', SKIPPED: 'play-skip-forward', MISSED: 'close' } as const;
+  const done = stats.taken + stats.skipped;
 
   return (
     <Screen refreshing={q.isRefetching} onRefresh={q.refetch}>
-      <Card>
-        <Text style={type.h2}>{m.name}</Text>
-        <Text style={type.body}>{m.dosage} · {titleCase(m.route)} · every {m.intervalHours}h</Text>
-        {m.purpose ? <Text style={type.small}>For: {m.purpose}</Text> : null}
+      <BackBar onBack={() => navigation.goBack()} title="Medicine" />
+      <Card tone="lavender" index={0}>
+        <View style={styles.rowBetween}>
+          <View style={styles.rowCenter}>
+            <View style={styles.iconCircle}><MIcon name="pill" size={18} /></View>
+            <Text style={[type.h3, { marginLeft: spacing.md }]}>{m.name}</Text>
+          </View>
+          <Badge text={m.status === 'ACTIVE' ? `${stats.adherencePct ?? 100}% on time` : titleCase(m.status)} />
+        </View>
+        <View style={[styles.row, { alignItems: 'flex-end', marginVertical: spacing.lg }]}>
+          <Text style={type.number}>{stats.taken}</Text>
+          <Text style={[type.small, { marginBottom: 8 }]}>/ {stats.total} doses given</Text>
+        </View>
+        <SegmentMeter value={done} max={Math.max(stats.total, 1)} segments={Math.min(Math.max(stats.total, 4), 10)} tone="lavender" />
+        <Text style={[type.body, { marginTop: spacing.lg }]}>{m.dosage} · {titleCase(m.route)} · every {m.intervalHours}h</Text>
+        {m.purpose ? <Text style={type.small}>For {m.purpose}</Text> : null}
         {m.prescribedBy ? <Text style={type.small}>Prescribed by {m.prescribedBy}</Text> : null}
-        {m.withdrawalDays != null ? <Text style={type.small}>Withdrawal: {m.withdrawalDays} days after last dose</Text> : null}
+        {m.withdrawalDays != null ? <Text style={type.small}>Withdrawal {m.withdrawalDays} days after the last dose</Text> : null}
         {m.instructions ? <Text style={[type.body, { marginTop: 6 }]}>{m.instructions}</Text> : null}
-        <Text style={[type.small, { marginTop: 6 }]}>
-          Status {m.status} · given {stats.taken}/{stats.total}{stats.adherencePct != null ? ` · ${stats.adherencePct}% adherence` : ''}
-        </Text>
       </Card>
-      <Toggle label="🔔 Dose alerts" value={m.alertsEnabled} onChange={(v) => update.mutate({ alertsEnabled: v })} />
+      <Toggle icon="notifications-outline" label="Dose alerts" value={m.alertsEnabled} onChange={(v) => update.mutate({ alertsEnabled: v })} />
       {m.status === 'ACTIVE' ? (
-        <View style={[styles.row, { gap: spacing.sm }]}>
-          <Button small variant="secondary" title="Mark course complete" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'COMPLETED' })} />
-          <Button small variant="danger" title="Stop course" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'STOPPED' })} />
+        <View style={styles.row}>
+          <Button small variant="outline" title="Complete course" icon="checkmark-done" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'COMPLETED' })} />
+          <Button small variant="danger" title="Stop" icon="stop" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'STOPPED' })} />
         </View>
       ) : null}
 
       <Section title="Dose schedule">
-        {doses.map((d) => (
-          <Card key={d.id} style={{ paddingVertical: spacing.md }}>
-            <View style={styles.rowBetween}>
-              <View style={{ flex: 1 }}>
-                <Text style={type.body}>{fmtDateTime(d.scheduledAt)}</Text>
-                <Text style={[type.small, { color: statusColor[d.status] }]}>
-                  {d.status}{d.givenAt ? ` · given ${fmtDateTime(d.givenAt)}` : d.status === 'PENDING' ? ` · ${relative(d.scheduledAt)}` : ''}
-                </Text>
-              </View>
-              {d.status === 'PENDING' || d.status === 'MISSED' ? (
-                <View style={[styles.row, { gap: 6 }]}>
-                  <Button small title="Given" onPress={() => mark.mutate({ doseId: d.id, status: 'TAKEN' })} />
-                  <Button small variant="secondary" title="Skip" onPress={() => mark.mutate({ doseId: d.id, status: 'SKIPPED' })} />
+        {doses.map((d, i) => (
+          <Animated.View key={d.id} layout={LinearTransition.springify()} exiting={FadeOutLeft}>
+            <Card index={i} style={{ paddingVertical: 14 }}>
+              <View style={styles.row}>
+                <View style={[styles.iconCircle, { backgroundColor: `${statusColor[d.status]}22` }]}>
+                  <Icon name={statusIcon[d.status]} size={18} color={statusColor[d.status]} />
                 </View>
-              ) : (
-                <Button small variant="ghost" title="Undo" onPress={() => mark.mutate({ doseId: d.id, status: 'PENDING' })} />
-              )}
-            </View>
-          </Card>
+                <View style={{ flex: 1 }}>
+                  <Text style={type.body}>{fmtDateTime(d.scheduledAt)}</Text>
+                  <Text style={[type.tiny, { color: statusColor[d.status] }]}>
+                    {titleCase(d.status)}{d.givenAt ? ` · ${fmtDateTime(d.givenAt)}` : d.status === 'PENDING' ? ` · ${relative(d.scheduledAt)}` : ''}
+                  </Text>
+                </View>
+                {d.status === 'PENDING' || d.status === 'MISSED' ? (
+                  <View style={[styles.rowCenter, { gap: 6 }]}>
+                    <Button small title="Given" onPress={() => mark.mutate({ doseId: d.id, status: 'TAKEN' })} />
+                    <Button small variant="secondary" title="Skip" onPress={() => mark.mutate({ doseId: d.id, status: 'SKIPPED' })} />
+                  </View>
+                ) : (
+                  <Button small variant="ghost" title="Undo" onPress={() => mark.mutate({ doseId: d.id, status: 'PENDING' })} />
+                )}
+              </View>
+            </Card>
+          </Animated.View>
         ))}
       </Section>
-      <Button title="Delete medicine" variant="ghost" onPress={() => confirmDelete('this medicine and its doses', () => del.mutate())} />
+      <Button title="Delete medicine" icon="trash-outline" variant="ghost" onPress={() => confirmDelete('this medicine and its doses', () => del.mutate())} />
     </Screen>
   );
 }
@@ -338,6 +376,7 @@ export function AddReproductionScreen({ route, navigation }: ScreenProps<'AddRep
   );
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={'Record a\n**breeding** event'} />
       <Chips label="Event" options={EVENTS} value={ev} onChange={setEv} />
       <DateField label="Date" value={date} onChange={setDate} mode="datetime" />
       {['INSEMINATION', 'NATURAL_MATING'].includes(ev) ? (
@@ -373,6 +412,7 @@ export function AddNoteScreen({ route, navigation }: ScreenProps<'AddNote'>) {
   );
   return (
     <Screen>
+      <FormHeader onBack={() => navigation.goBack()} title={'Add to the\n**timeline**'} />
       <Chips options={['NOTE', 'FEEDING'] as const} value={kind} onChange={setKind} />
       <Field label="Title *" value={title} onChangeText={setTitle} placeholder={kind === 'FEEDING' ? 'e.g. Switched to silage + 2 kg concentrate' : 'e.g. Moved to north paddock'} />
       <Field label="Details" value={desc} onChangeText={setDesc} multiline />

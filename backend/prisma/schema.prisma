@@ -532,6 +532,8 @@ model AiConversation {
   userId    Int      @map("user_id")
   animalId  Int?     @map("animal_id")
   expert    AiExpert
+  /// preferred provider: anthropic | openai (null = server default)
+  provider  String?  @db.VarChar(32)
   title     String   @db.VarChar(191)
   createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
@@ -549,6 +551,9 @@ model AiMessage {
   conversationId Int           @map("conversation_id")
   role           AiMessageRole
   content        String        @db.MediumText
+  /// provider/model that actually produced an ASSISTANT message
+  provider       String?       @db.VarChar(32)
+  model          String?       @db.VarChar(64)
   inputTokens    Int?          @map("input_tokens")
   outputTokens   Int?          @map("output_tokens")
   createdAt      DateTime      @default(now()) @map("created_at") @db.DateTime(3)
@@ -565,6 +570,8 @@ model AiReport {
   animalId    Int            @map("animal_id")
   type        AiReportType
   status      AiReportStatus @default(QUEUED)
+  provider    String?        @db.VarChar(32)
+  model       String?        @db.VarChar(64)
   photoId     Int?           @map("photo_id")
   question    String?        @db.Text
   riskLevel   RiskLevel?     @map("risk_level")
