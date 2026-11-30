@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { aiApi, animalsApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
 import type { AiMessage, ExpertKey } from '../api/types';
+import { MicButton, RecordingBar, SpeakButton, isRtlText, playAudio, useRecorder } from '../components/Voice';
 import {
   AnimalAvatar, BackBar, Badge, Button, Card, DotGrid, Empty, ErrorView, FadeIn, Field, IconButton, Loading,
   PressableScale, RichTitle, Screen, Section, TopBar, TypingDots, styles,
@@ -45,7 +46,7 @@ export function AssistantScreen() {
         </Card>
       ) : null}
 
-      {experts.data?.items.map((e, i) => (
+      {experts.data?.items.filter((e) => !e.perAnimal).map((e, i) => (
         <Card key={e.key} tone={toneAt(i)} index={i + 2} onPress={() => nav.navigate('Chat', { expert: e.key })}>
           <View style={styles.row}>
             <View style={[styles.iconCircle, { width: 54, height: 54, borderRadius: 27 }]}>
@@ -92,10 +93,12 @@ const SUGGESTIONS: Record<ExpertKey, string[]> = {
   GYNECOLOGIST: ['Best time to inseminate after heat?', 'What should I prepare before she gives birth?'],
   NUTRITIONIST: ['Suggest a daily ration for her weight', 'Which mineral supplements does she need?'],
   GROWTH_ANALYST: ['Is the monthly weight gain on target?', 'Why did growth slow down last month?'],
+  CARETAKER: ['How is she doing today?', 'What should I do for her this week?'],
 };
 
-function Bubble({ m }: { m: AiMessage }) {
+function Bubble({ m, voice, onAudio }: { m: AiMessage; voice?: boolean; onAudio?: (id: number, url: string) => void }) {
   const mine = m.role === 'USER';
+  const rtl = isRtlText(m.content);
   const urgent = !mine && m.content.startsWith('URGENT');
   return (
     <Animated.View
@@ -119,7 +122,8 @@ function Bubble({ m }: { m: AiMessage }) {
           <Text style={{ color: colors.danger, fontWeight: '700', marginLeft: 6 }}>Urgent</Text>
         </View>
       ) : null}
-      <Text selectable style={{ color: mine ? colors.white : colors.text, fontSize: 15, lineHeight: 22 }}>{m.content}</Text>
+      <Text selectable style={{ color: mine ? colors.white : colors.text, fontSize: rtl ? 17 : 15, lineHeight: rtl ? 30 : 22, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: rtl ? 'right' : 'left' }}>{m.content}</Text>
+      {!mine && (voice || m.audioUrl) ? <SpeakButton messageId={m.id} audioUrl={m.audioUrl} onAudio={(url) => onAudio?.(m.id, url)} /> : null}
       {!mine ? <ProviderTag provider={m.provider} model={m.model} /> : null}
     </Animated.View>
   );
@@ -131,13 +135,18 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
   const { provider } = useAiProvider();
   const [conversationId, setConversationId] = useState(route.params.conversationId);
   const [animalId, setAnimalId] = useState<number | null>(route.params.animalId ?? null);
-  const { expert } = route.params;
+  const { expert, initialMessage, voice: startWithVoice } = route.params;
+  const experts = useQuery({ queryKey: ['experts'], queryFn: aiApi.experts, staleTime: 5 * 60_000 });
+  const voiceOn = !!experts.data?.voice;
+  // The personal assistant is tied to one animal: no animal picker.
+  const lockedAnimal = expert === 'CARETAKER';
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [text, setText] = useState('');
   const list = useRef<FlatList<AiMessage>>(null);
 
   const convo = useQuery({ queryKey: ['conversation', conversationId], queryFn: () => aiApi.conversation(conversationId!), enabled: !!conversationId });
   const animals = useQuery({ queryKey: ['animals', '', 'ACTIVE'], queryFn: () => animalsApi.list({ status: 'ACTIVE' }), enabled: !conversationId });
+  const sentInitial = useRef(false);
 
   useEffect(() => {
     if (convo.data?.messages) setMessages(convo.data.messages);
@@ -167,6 +176,37 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     },
   });
 
+  // Voice question: transcribe + answer + speak on the server, then play the answer.
+  const rec = useRecorder(async (file) => {
+    setMessages((m) => [...m, { id: -Date.now(), role: 'USER', content: '🎙️ …', createdAt: new Date().toISOString() }]);
+    try {
+      const r = await aiApi.voice(file, { conversationId, expert, animalId, provider, speak: true });
+      if (!conversationId) setConversationId(r.conversationId);
+      setMessages((m) => [...m.filter((x) => x.id > 0), ...r.messages]);
+      qc.invalidateQueries({ queryKey: ['conversations'] });
+      if (r.audioUrl) playAudio(r.audioUrl);
+    } catch (e) {
+      setMessages((m) => m.filter((x) => x.id > 0));
+      Alert.alert('Voice assistant', errorMessage(e));
+    }
+  });
+  const startedVoice = useRef(false);
+  useEffect(() => {
+    if (startWithVoice && voiceOn && !startedVoice.current) {
+      startedVoice.current = true;
+      rec.start();
+    }
+  }, [startWithVoice, voiceOn, rec]);
+  const setAudio = (id: number, url: string) => setMessages((m) => m.map((x) => (x.id === id ? { ...x, audioUrl: url } : x)));
+
+  // Question tapped on the animal's assistant tab: send it straight away, once.
+  useEffect(() => {
+    if (initialMessage && !conversationId && !sentInitial.current) {
+      sentInitial.current = true;
+      send.mutate(initialMessage);
+    }
+  }, [initialMessage, conversationId, send]);
+
   if (conversationId && convo.isLoading) return <Loading />;
   const selectedName = animals.data?.items.find((a) => a.id === animalId)?.name || convo.data?.animal?.name;
 
@@ -174,9 +214,9 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <DotGrid />
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 20 }}>
-        <BackBar onBack={() => navigation.goBack()} title={titleCase(expert)} right={<IconButton icon={'ellipsis-horizontal'} variant="outline" />} />
+        <BackBar onBack={() => navigation.goBack()} title={route.params.title || titleCase(expert)} right={<IconButton icon={'ellipsis-horizontal'} variant="outline" />} />
         <ProviderSwitch compact />
-        {!conversationId && animals.data?.items.length ? (
+        {!conversationId && !lockedAnimal && animals.data?.items.length ? (
           <View style={{ marginTop: spacing.md }}>
             <Text style={[type.tiny, { marginBottom: 8 }]}>About which animal? The expert reads its records.</Text>
             <FlatList
@@ -224,7 +264,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             ))}
           </View>
         }
-        renderItem={({ item }) => <Bubble m={item} />}
+        renderItem={({ item }) => <Bubble m={item} voice={voiceOn} onAudio={setAudio} />}
         ListFooterComponent={
           send.isPending ? (
             <Animated.View entering={FadeInDown} style={{ alignSelf: 'flex-start', backgroundColor: colors.card, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderColor: colors.border }}>
@@ -234,18 +274,24 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           ) : undefined
         }
       />
+      <RecordingBar rec={rec} onCancel={() => rec.stop(false)} />
       <View style={[styles.rowCenter, { padding: 12, paddingBottom: insets.bottom + 12, gap: 10 }]}>
         <View style={[styles.inputWrap, { flex: 1, backgroundColor: colors.card, borderColor: colors.border }]}>
           <TextInput
             value={text}
             onChangeText={setText}
-            placeholder="Describe symptoms or ask…"
+            placeholder={voiceOn ? 'Type, or tap the mic to talk…' : 'Describe symptoms or ask…'}
             placeholderTextColor={colors.faint}
             multiline
-            style={[styles.input, { maxHeight: 120 }]}
+            editable={rec.state === 'idle'}
+            style={[styles.input, { maxHeight: 120, writingDirection: isRtlText(text) ? 'rtl' : 'ltr', textAlign: isRtlText(text) ? 'right' : 'left' }]}
           />
         </View>
-        <IconButton icon="arrow-up" variant="dark" size={52} onPress={() => text.trim() && !send.isPending && send.mutate(text.trim())} accessibilityLabel="Send" />
+        {voiceOn && (!text.trim() || rec.state !== 'idle') ? (
+          <MicButton rec={rec} />
+        ) : (
+          <IconButton icon="arrow-up" variant="dark" size={52} onPress={() => text.trim() && !send.isPending && send.mutate(text.trim())} accessibilityLabel="Send" />
+        )}
       </View>
     </KeyboardAvoidingView>
   );

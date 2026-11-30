@@ -3,7 +3,7 @@
 A full-stack livestock and pet tracking app:
 
 - **Mobile app:** React Native CLI (TypeScript), in `mobile/`
-- **API:** Node.js + Express, in `backend/`
+- **API:** Node.js + Express in **TypeScript** (strict), in `backend/`
 - **Database:** MySQL 8. **Prisma** handles queries and **Sequelize CLI** handles migrations and seeders.
 - **Queues:** RabbitMQ (alerts, push delivery, AI analysis jobs, domain events)
 - **AI:** two providers, **Anthropic Claude** (`claude-opus-5-5`) and **OpenAI** (`gpt-5.5`, Responses API), acting as five experts: General Vet, Medicine Expert, Animal Gynecologist, Nutritionist and Growth Analyst. You can switch between them in the app, and the server falls back to the other one automatically.
@@ -53,6 +53,7 @@ docker compose up -d
 
 - MySQL runs on `localhost:3306`.
 - RabbitMQ runs on **`localhost:5673`** (management UI on `http://localhost:15673`, login `animal` / `animal_pass`). These ports are moved off the defaults because another RabbitMQ was already using 5672 on this machine.
+- Mailpit catches every email the API sends (codes, invitations, alerts): SMTP on `localhost:1026`, inbox at **http://localhost:8026**.
 
 ### 2. API
 
@@ -70,11 +71,13 @@ npm run db:seed
 npm run dev
 ```
 
-The API runs on `http://localhost:4000`. Start the worker in a second terminal:
+The API runs on `http://localhost:4000` (`tsx watch`, reloads on save). Start the worker in a second terminal:
 
 ```bash
-npm run worker
+npm run worker:dev
 ```
+
+The API is TypeScript (`backend/src/**/*.ts`, strict mode). `npm run typecheck` checks types, `npm run build` compiles to `dist/`, and `npm start` / `npm run worker` run the compiled build (what Docker uses). Sequelize migrations and seeders in `src/database/` stay plain JS because `sequelize-cli` loads them directly.
 
 The seed creates the demo login `demo@animaltracker.app` / `Demo1234`, with three animals and nine months of history.
 
@@ -152,8 +155,88 @@ All routes are under `/api` and need `Authorization: Bearer <accessToken>`, exce
 | `GET /dashboard` · `GET /doses/upcoming` | Home screen and alarm sync |
 | `GET /notifications` · `POST /notifications/:id/read` · `/notifications/read-all` | Alerts |
 | `GET/POST/PATCH/DELETE /reminders` | Reminders |
+| `POST /auth/verify-email` · `/auth/resend-verification` · `/auth/me/test-email` | Email verification code, resend, test alert email |
+| `POST /auth/forgot-password` → `/auth/verify-reset-code` → `/auth/reset-password` | Forgot password with a 6-digit email code |
+| `GET /team` · `POST /team/invitations` · `POST …/:id/resend` · `DELETE …/:id` | Team overview, invite by email with a role, resend, revoke |
+| `GET /team/invitations/incoming` · `POST /team/invitations/accept` (code) · `POST …/:id/accept` · `…/:id/decline` | Invitations sent to me |
+| `PATCH/DELETE /team/members/:id` · `DELETE /team/farms/:id` | Change a member's role, remove them, leave a farm |
+| `GET /admin/stats` · `GET /admin/users` · `PATCH /admin/users/:id` | User management (ADMIN only): search, role, activate/deactivate |
+| `GET /weather?ownerId=` · `GET /weather/geocode?q=` · `GET/POST /weather/plan` | Herd forecast with heat/cold stress and advice, place search, AI care plan |
+| `GET /ai/animals/:id/assistant` · `POST /ai/animals/:id/brief` | Per-animal assistant: rule brief, cached AI brief, last caretaker chat |
 | `GET /ai/experts` · `GET/POST /ai/conversations` · `POST /ai/conversations/:id/messages` | AI expert chat |
 | `POST /ai/reports` (202, queued) · `GET /ai/reports/:id` | AI analyzer |
+
+## Accounts, email and teams
+
+**Demo accounts** (after `npm run db:seed`):
+
+| Email | Password | What it shows |
+|---|---|---|
+| `demo@animaltracker.app` | `Demo1234` | Farm owner with Bella, Raja and Mini |
+| `ali@animaltracker.app` | `Demo1234` | **Editor** on the demo farm (shared animals) |
+| `admin@animaltracker.app` | `Admin1234` | Global **admin** → Profile → User management |
+
+**Sign-up validation** runs in the app while typing and again on the server: name (letters only), a valid email, an optional phone number, and a password with 8+ characters, upper- and lowercase letters, a number, no spaces, not a common password and not containing your email name. The app shows a live strength meter and checklist.
+
+**Email codes** (verify email, forgot password) are 6 digits and valid for 10 minutes (`OTP_TTL_MINUTES`). Only an HMAC of each code is stored. A code allows 5 tries (`OTP_MAX_ATTEMPTS`), a new one can be requested after 60 s, and asking for a new code cancels the old one. Forgot-password always gives the same answer, so it can't be used to discover which emails have accounts. Resetting signs out every device.
+
+**Teams and roles.** An owner invites people by email from **Profile → Team**. Each member gets one role on *all* of the owner's animals:
+
+| Role | View | Add/edit records, doses, photos | Add/delete animals | Manage team |
+|---|---|---|---|---|
+| Viewer | ✓ | | | |
+| Editor | ✓ | ✓ | | |
+| Manager | ✓ | ✓ | ✓ | |
+| Owner | ✓ | ✓ | ✓ | ✓ |
+
+The invitation email contains an 8-character code (e.g. `K7Q2-M9XD`) that expires after 7 days (`INVITE_TTL_DAYS`). It only works for the invited email address, so a forwarded code is useless to anyone else. Members can also accept from the in-app list once their email is verified. The API enforces every role on every route; the app also hides buttons a role can't use.
+
+**Email alerts.** Every alert (due or missed dose, reminder, health, weight loss, AI report) goes to the owner *and* the team, both in the app and by email. Each user picks which alert types to receive in **Profile → Email alerts**. Alerts are only emailed to verified addresses. Emails go through the `email.dispatch` RabbitMQ queue (with retries and a dead-letter queue); if the broker is down, the API sends them directly.
+
+**SMTP**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` for any provider (SES, Postmark, Mailgun, Gmail…). With no `SMTP_HOST`, development only logs emails and production skips them with a warning.
+
+## Weather-aware care
+
+Set a farm location (**Profile → Farm location & weather**, search by town) to get:
+
+- **Forecast** for 7 days from [Open-Meteo](https://open-meteo.com) (free, no API key), cached 30 min per location.
+- **Heat stress** per species. Cattle, buffalo, goats, sheep and camels use the temperature-humidity index (THI), computed hour by hour: cattle bands are 72 / 78 / 84 / 90, and buffaloes are more sensitive. If THI stays high overnight there's no recovery, so the level goes up one step. Horses, donkeys, dogs, cats, poultry and rabbits use feels-like temperature.
+- **Cold stress** from the feels-like minimum (includes wind chill). Animals under 3 months feel cold about 8 °C sooner.
+- **Advice** for heat, cold, rain and wind, with species-specific tips (buffalo wallowing, milk drop in cows, rabbits above 28 °C…).
+- **Animals to watch**: newborns, animals due to give birth within 30 days, recently ill animals, animals on medicine, and heat-sensitive species.
+- **AI care plan** (needs an AI key): a time-based schedule for today plus a 3-day plan, cached once per herd per day.
+- **Weather alerts** every 3 hours for today and tomorrow (in-app + push + email), at most one per herd per day and kind (heat / cold / storm). Each user can switch them off.
+
+Team members see the weather of the farm they belong to. The rules live in `backend/src/services/weather/livestock.ts` (unit tested); the thresholds are field guides, not diagnoses.
+
+## Per-animal AI assistant
+
+Every animal has an **✦ AI** tab:
+
+- **Daily brief** built from the records, with no AI key needed: missed or upcoming doses, recovery from recent illness, vaccinations due, weight trend, due date or next expected heat, age, and today's heat/cold stress for that animal. Each item is marked *Today*, *Watch* or *Info*.
+- **AI brief** (with a key): the caretaker persona reads the full record and the forecast and writes a summary, today's actions, things to watch for and suggested questions. Cached per animal per day.
+- **Suggested questions** about that animal; tap one to start a chat with **"Bella's assistant"**, the `CARETAKER` expert, which always has the animal's record and local weather. Every animal chat now also includes the weather.
+
+## Farm cost tracker
+
+The **Farm** tab (wallet icon; Alerts moved to the bell on Home) tracks stock and spending per farm:
+
+- **Stock items** (feed, medicine, dewormer, vaccine, fuel, equipment…) are stored in a base unit (ml, kg, L, dose), with an optional pack size (e.g. a bottle of 1000 ml), a low-stock alert level and an expiry date.
+- **Buying stock** adds the quantity, updates the running average cost per unit, and can record the matching expense automatically.
+- **Using stock** works three ways: the same amount for each selected animal (e.g. 5 animals × 50 ml = 250 ml from the 1000 ml bottle), a dose by body weight (e.g. 1 ml per 50 kg), or a total with no animals (e.g. diesel). The cost is split per animal, and it can also add a deworming or vaccination health record and a next-due reminder to each animal. A use on several animals shows as one history entry, and undoing it reverses all of them.
+- **Stock counts and waste** (expired, spilled), **low-stock and expiry alerts** (in-app + email).
+- **Medicine courses** can be linked to a stock item and an amount per dose; marking a dose as Given deducts it, and undoing the dose puts it back.
+- **Expenses** in 12 categories (labour, vet, fuel, utilities…), optionally for one animal. The overview shows spending by month and category, the most-used items and cost per animal, and each animal's Overview tab has a Costs card (purchase + items used + bills).
+- **Paid by:** every expense (and every stock purchase that records one) can name the team member who paid; it defaults to whoever records it. The overview has a "Who paid" card for settling up, and the expense list can be filtered by payer.
+- **Receipts / slips:** attach a photo of the slip to an expense (`POST /api/farm/expenses/:id/receipt`, image or PDF). Stock items can have a photo too.
+- **Excel export:** the Excel icon next to each month in Expenses (or "Export this month" on the overview) opens a `.xlsx` with four sheets: Expenses, By category, By member and Stock used. You can also have it emailed to you. The app gets a signed link valid for 10 minutes (`POST /api/farm/expenses/export-link`), so the phone's browser or share sheet can download it without a login header.
+- Team roles apply: viewers can read, editors can buy, use and add expenses, managers can delete items. Set the currency in Profile.
+
+## Photos, videos and the voice assistant
+
+- **Animal media:** the Photos tab takes photos, records videos (up to 2 minutes from the camera) and picks either from the gallery. Videos play full screen in the app (`react-native-video`); only photos can be the profile picture or go to the AI photo check. Limits: `MAX_UPLOAD_MB` (default 10) for images, `MAX_VIDEO_MB` (default 100) for videos.
+- **Voice assistant:** tap the mic in any AI chat (or "Talk to the assistant" on an animal's AI tab), speak, and tap stop. The server transcribes the question (`OPENAI_TRANSCRIBE_MODEL`), the expert answers with the animal's records, and the answer is read aloud (`OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE`). Every AI answer also has a Listen button. Voice needs `OPENAI_API_KEY` even if Anthropic answers the questions, because Anthropic has no speech API. Recording uses `react-native-nitro-sound`.
+- **Language:** Profile → Assistant language (English, Urdu, Hindi, Punjabi, Sindhi, Pashto, Arabic, Persian, Bengali, Swahili, Spanish, French). Chats, briefs, weather plans, reports and spoken answers use it; Urdu, Arabic and the other right-to-left languages are shown right-to-left. The app's own menus and labels are still English.
 
 ## AI providers (Anthropic + OpenAI)
 
@@ -168,8 +251,8 @@ Set either key or both in `backend/.env`:
 
 - In the app, the **Claude / OpenAI** switch on the AI Vet tab, in each chat, before a report, and on Profile picks the provider. A provider without a key shows as "off".
 - Each AI answer and report records which provider and model actually produced it (`ai_messages.provider/model`, `ai_reports.provider/model`, added by migration `20261129000006`). The app shows this under every answer.
-- The code lives in `backend/src/services/ai/`: `client.js` is the router, and each provider has its own file in `providers/` (`anthropic.js`, `openai.js`). OpenAI calls use `store: false`, so animal records are not kept on OpenAI's side. Report JSON is enforced with strict JSON schema on both providers.
-- Unit tests in `backend/test/ai-providers.test.js` cover provider selection, fallback, and converting requests to the OpenAI format. They make no network calls.
+- The code lives in `backend/src/services/ai/`: `client.ts` is the router, and each provider has its own file in `providers/` (`anthropic.ts`, `openai.ts`). OpenAI calls use `store: false`, so animal records are not kept on OpenAI's side. Report JSON is enforced with strict JSON schema on both providers.
+- Unit tests in `backend/test/ai-providers.test.ts` cover provider selection, fallback, and converting requests to the OpenAI format. They make no network calls.
 
 ## UI and animations
 
@@ -188,7 +271,7 @@ Set either key or both in `backend/.env`:
 ## AI notes
 
 - Claude: the model is set by `AI_MODEL` (default `claude-opus-5-5`). Calls are streamed, and replies use effort `medium` for chat and `high` for reports. OpenAI uses the same effort levels as `reasoning.effort` on reasoning models.
-- **Server-side refusal fallback** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) is on for models that support it. If you would rather a declined request just return an error, remove it in `backend/src/services/ai/client.js`.
+- **Server-side refusal fallback** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) is on for models that support it. If you would rather a declined request just return an error, remove it in `backend/src/services/ai/client.ts`.
 - Each expert's system prompt is cached. The animal's record goes in a separate system block.
 - Reports use **structured outputs** (a JSON schema) so the app can show the results reliably.
 - AI calls are limited to 60 per user per hour. With neither key set, the AI endpoints return 503 and everything else keeps working.
@@ -196,7 +279,11 @@ Set either key or both in `backend/.env`:
 
 ## Push notifications
 
-`backend/src/queues/consumers/notifications.js` has a `pushProvider` hook that only logs for now. Connect FCM or APNs there (for example with `firebase-admin`) and add `@react-native-firebase/messaging` to the app so it registers device tokens with `POST /api/auth/device-tokens`. Until then, alerts reach the phone in two ways: in-app (the Alerts tab, polled every minute) and through local alarms for medicine doses.
+Pushes go through **Firebase Cloud Messaging** (Android directly, iPhone through APNs). Every in-app notification is also pushed to the user's logged-in phones; tapping one opens that animal or the Alerts screen. Setup takes three files (`google-services.json`, `GoogleService-Info.plist`, and a service-account key for the server) plus an APNs key: follow **[docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)**. Until then everything runs with push turned off, and alerts still reach the phone in-app (polled every minute), by email, and as local alarms for medicine doses.
+
+- Server: `backend/src/services/push.ts` (`firebase-admin`), env `FIREBASE_SERVICE_ACCOUNT` (JSON or base64) or `FIREBASE_SERVICE_ACCOUNT_FILE`.
+- App: `mobile/src/services/push.ts` (`@react-native-firebase/messaging` v27). The iOS Podfile uses dynamic frameworks, which RN Firebase v27 requires.
+- Test from the app: Profile → Push notifications → Send test notification (`POST /api/auth/me/test-push`).
 
 ## Deploying the API on Dokploy
 
@@ -220,9 +307,25 @@ background worker (RabbitMQ consumers + dose alert scheduler).
    AI_PROVIDER=anthropic
    ANTHROPIC_API_KEY=
    OPENAI_API_KEY=
+   # Email (codes, invitations, alerts)
+   SMTP_HOST=smtp.your-provider.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=
+   SMTP_PASS=
+   MAIL_FROM=Animal Tracker <no-reply@your-domain.com>
+   # Uploads and voice (optional)
+   MAX_UPLOAD_MB=10
+   MAX_VIDEO_MB=100
+   OPENAI_TRANSCRIBE_MODEL=gpt-transcribe
+   OPENAI_TTS_MODEL=gpt-4o-mini-tts
+   OPENAI_TTS_VOICE=alloy
+   # Push notifications (docs/FIREBASE_SETUP.md): service-account JSON, base64-encoded
+   FIREBASE_SERVICE_ACCOUNT=
    ```
    Generate secrets with `openssl rand -hex 48`. Special characters in the DB password must be URL-encoded.
-4. **Volume** (Advanced → Mounts): volume mount at `/app/uploads` so animal photos survive redeploys.
+4. **Volume** (Advanced → Mounts): volume mount at `/app/uploads` so photos, videos, receipts and voice answers survive redeploys.
+   If a proxy sits in front of Traefik (for example Cloudflare's free plan, 100 MB), its upload limit caps video size too.
 5. **Domain**: add your domain → container port 4000, enable HTTPS. Health check path: `/health`.
 6. Deploy, then set the mobile app's server to `https://api.your-domain.com`
    (Server pill on the login screen, or `RELEASE_API_URL` in `mobile/src/config.ts`).

@@ -5,6 +5,7 @@ npm-debug.log*
 !.env.example
 uploads
 test
+dist
 Dockerfile
 .dockerignore
 .git

@@ -27,9 +27,16 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take photos of your animals to track their growth and health.</string>
+	<string>Take photos and videos of your animals, stock items and expense slips.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose photos of your animals from your library.</string>
+	<string>Choose photos and videos of your animals, stock items and expense slips from your library.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record your question for the voice assistant, and the sound of animal videos.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save animal photos to your library.</string>
 	<key>NSAppTransportSecurity</key>

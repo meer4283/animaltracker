@@ -23,6 +23,10 @@ function FormHeader({ title, onBack }: { title: string; onBack: () => void }) {
   );
 }
 import { confirmDelete } from '../utils/confirm';
+import { useAnimalAccess } from '../components/Access';
+import { teamApi } from '../api/endpoints';
+import { StockPicker } from './FarmScreens';
+import { useAuth } from '../auth/AuthContext';
 import { fmtDateTime, relative, titleCase } from '../utils/format';
 import type { ScreenProps } from '../navigation/types';
 
@@ -57,6 +61,15 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
   const [species, setSpecies] = useState<Species>('COW');
   const [gender, setGender] = useState<Gender>('FEMALE');
   const [acq, setAcq] = useState<AcquisitionType>('PURCHASED');
+  const { user } = useAuth();
+  const { can } = useAnimalAccess(editId);
+  // Herds I may add animals to: my own + farms where I'm a manager.
+  const team = useQuery({ queryKey: ['team'], queryFn: teamApi.overview, enabled: !editId });
+  const herds = [
+    { id: user?.id ?? 0, label: 'My herd' },
+    ...(team.data?.farms.filter((fm) => fm.permissions.includes('manage')).map((fm) => ({ id: fm.owner.id, label: fm.owner.farmName || `${fm.owner.name}'s farm` })) || []),
+  ];
+  const [herdId, setHerdId] = useState<number | null>(null);
   const [status, setStatus] = useState<(typeof STATUS)[number]>('ACTIVE');
   const [dob, setDob] = useState<Date | null>(null);
   const [purchaseDate, setPurchaseDate] = useState<Date | null>(new Date());
@@ -94,6 +107,7 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
       if (status === 'SOLD') Object.assign(body, { soldPrice: num(f.soldPrice), soldDate: new Date().toISOString() });
       return animalsApi.update(editId, body);
     }
+    if (herdId && herdId !== user?.id) body.ownerId = herdId;
     const created = await animalsApi.create(body);
     navigation.replace('AnimalDetail', { animalId: created.id });
   }, () => editId && navigation.goBack());
@@ -107,6 +121,15 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
   return (
     <Screen>
       <FormHeader onBack={() => navigation.goBack()} title={editId ? 'Edit **animal**' : 'Add a new\n**animal**'} />
+      {!editId && herds.length > 1 ? (
+        <Chips
+          label="Add to"
+          options={herds.map((h) => String(h.id))}
+          labels={Object.fromEntries(herds.map((h) => [String(h.id), h.label]))}
+          value={String(herdId ?? user?.id)}
+          onChange={(v) => setHerdId(Number(v))}
+        />
+      ) : null}
       <Field label="Name *" value={f.name} onChangeText={set('name')} />
       <Field label="Tag / ear-tag number" value={f.tagNumber} onChangeText={set('tagNumber')} />
       <Chips label="Species" options={SPECIES} value={species} onChange={setSpecies} />
@@ -138,7 +161,7 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
       ) : null}
       <Field label="Notes" value={f.notes} onChangeText={set('notes')} multiline />
       <Button title={editId ? 'Save changes' : 'Add animal'} onPress={() => (f.name.trim() ? save.mutate() : Alert.alert('Name is required'))} loading={save.isPending} />
-      {editId ? (
+      {editId && can('manage') ? (
         <Button title="Delete animal" variant="ghost" style={{ marginTop: spacing.md }} onPress={() => confirmDelete('this animal and all its records', () => del.mutate())} />
       ) : null}
     </Screen>
@@ -232,10 +255,14 @@ export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedic
   const [interval, setInterval] = useState<(typeof INTERVALS)[number] | null>('24');
   const [start, setStart] = useState<Date | null>(new Date());
   const [alerts, setAlerts] = useState(true);
+  const [stockItem, setStockItem] = useState<number | null>(null);
+  const [doseAmount, setDoseAmount] = useState('');
+  const animalQ = useQuery({ queryKey: ['animal', animalId], queryFn: () => animalsApi.get(animalId) });
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
   const save = useSave(
     async () => {
       await medsApi.add(animalId, {
+        ...(stockItem && { inventoryItemId: stockItem, doseAmount: num(doseAmount) }),
         name: f.name.trim(), dosage: f.dosage.trim(), route: routeType, purpose: str(f.purpose),
         intervalHours: interval ? Number(interval) : num(f.customInterval), startAt: (start || new Date()).toISOString(),
         totalDoses: num(f.totalDoses), withdrawalDays: num(f.withdrawalDays), prescribedBy: str(f.prescribedBy),
@@ -260,6 +287,7 @@ export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedic
       <Field label="Meat/milk withdrawal (days)" value={f.withdrawalDays} onChangeText={set('withdrawalDays')} keyboardType="number-pad" />
       <Field label="Prescribed by" value={f.prescribedBy} onChangeText={set('prescribedBy')} />
       <Field label="Instructions" value={f.instructions} onChangeText={set('instructions')} multiline />
+      <StockPicker ownerId={animalQ.data?.animal.ownerId} itemId={stockItem} onItem={setStockItem} amount={doseAmount} onAmount={setDoseAmount} doses={num(f.totalDoses) ?? undefined} />
       <Toggle icon="notifications-outline" label="Dose alerts" value={alerts} onChange={setAlerts} />
       <Button
         title="Start course"
@@ -274,6 +302,7 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
   const { animalId, medicationId } = route.params;
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['med', animalId, medicationId], queryFn: () => medsApi.get(animalId, medicationId) });
+  const canEdit = useAnimalAccess(animalId).can('edit');
   const refresh = () => {
     qc.invalidateQueries();
     syncDoseAlerts().catch(() => {});
@@ -315,8 +344,21 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
         {m.withdrawalDays != null ? <Text style={type.small}>Withdrawal {m.withdrawalDays} days after the last dose</Text> : null}
         {m.instructions ? <Text style={[type.body, { marginTop: 6 }]}>{m.instructions}</Text> : null}
       </Card>
-      <Toggle icon="notifications-outline" label="Dose alerts" value={m.alertsEnabled} onChange={(v) => update.mutate({ alertsEnabled: v })} />
-      {m.status === 'ACTIVE' ? (
+      {q.data.stock ? (
+        <Card tone={q.data.stock.enough ? 'sky' : 'pink'}>
+          <View style={styles.rowCenter}>
+            <Icon name="cube-outline" size={16} />
+            <Text style={[type.h3, { marginLeft: 6, flex: 1 }]}>{q.data.stock.name}</Text>
+            <Text style={[type.h3, { color: q.data.stock.quantity < 0 ? colors.danger : colors.ink }]}>{+q.data.stock.quantity.toFixed(2)} {q.data.stock.unit}</Text>
+          </View>
+          <Text style={[type.small, { color: colors.text, marginTop: 4 }]}>
+            {q.data.stock.doseAmount} {q.data.stock.unit} per dose comes out of stock when you tap Given.
+            {q.data.stock.neededForCourse ? ` Remaining doses need ${+q.data.stock.neededForCourse.toFixed(2)} ${q.data.stock.unit}${q.data.stock.enough ? '.' : ': not enough, buy more.'}` : ''}
+          </Text>
+        </Card>
+      ) : null}
+      {canEdit ? <Toggle icon="notifications-outline" label="Dose alerts" value={m.alertsEnabled} onChange={(v) => update.mutate({ alertsEnabled: v })} /> : null}
+      {m.status === 'ACTIVE' && canEdit ? (
         <View style={styles.row}>
           <Button small variant="outline" title="Complete course" icon="checkmark-done" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'COMPLETED' })} />
           <Button small variant="danger" title="Stop" icon="stop" style={{ flex: 1 }} onPress={() => update.mutate({ status: 'STOPPED' })} />
@@ -337,7 +379,7 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
                     {titleCase(d.status)}{d.givenAt ? ` · ${fmtDateTime(d.givenAt)}` : d.status === 'PENDING' ? ` · ${relative(d.scheduledAt)}` : ''}
                   </Text>
                 </View>
-                {d.status === 'PENDING' || d.status === 'MISSED' ? (
+                {!canEdit ? null : d.status === 'PENDING' || d.status === 'MISSED' ? (
                   <View style={[styles.rowCenter, { gap: 6 }]}>
                     <Button small title="Given" onPress={() => mark.mutate({ doseId: d.id, status: 'TAKEN' })} />
                     <Button small variant="secondary" title="Skip" onPress={() => mark.mutate({ doseId: d.id, status: 'SKIPPED' })} />
@@ -350,7 +392,7 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
           </Animated.View>
         ))}
       </Section>
-      <Button title="Delete medicine" icon="trash-outline" variant="ghost" onPress={() => confirmDelete('this medicine and its doses', () => del.mutate())} />
+      {canEdit && <Button title="Delete medicine" icon="trash-outline" variant="ghost" onPress={() => confirmDelete('this medicine and its doses', () => del.mutate())} />}
     </Screen>
   );
 }

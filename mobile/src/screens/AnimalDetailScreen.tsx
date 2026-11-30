@@ -1,3 +1,4 @@
+import { mediaUri } from '../config';
 import React, { useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import Animated, { Extrapolation, FadeIn as RFadeIn, interpolate, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -11,9 +12,11 @@ import { SPECIES_ICON } from '../components/Icon';
 import { colors, spacing, Tone, toneStrong, type } from '../theme';
 import { fmtAge, fmtKg, titleCase } from '../utils/format';
 import type { AnimalTab, ScreenProps } from '../navigation/types';
+import { SharedBanner } from '../components/Access';
+import { AssistantTab } from './AnimalAssistant';
 import { BreedingTab, HealthTab, MedicineTab, OverviewTab, PhotosTab, TimelineTab, WeightTab } from './animalTabs';
 
-const TABS: AnimalTab[] = ['Overview', 'Timeline', 'Weight', 'Health', 'Medicine', 'Breeding', 'Photos'];
+const TABS: AnimalTab[] = ['Overview', 'Assistant', 'Timeline', 'Weight', 'Health', 'Medicine', 'Breeding', 'Photos'];
 const SPECIES_TONE: Record<string, Tone> = { COW: 'pink', BUFFALO: 'sky', GOAT: 'lime', SHEEP: 'lavender', HORSE: 'peach', DOG: 'peach', CAT: 'lavender' };
 const HERO = 300;
 
@@ -45,6 +48,7 @@ export default function AnimalDetailScreen({ route, navigation }: ScreenProps<'A
 
   const body = {
     Overview: <OverviewTab detail={q.data} navigation={navigation} />,
+    Assistant: <AssistantTab animalId={animalId} animalName={animal.name} navigation={navigation} />,
     Timeline: <TimelineTab animalId={animalId} navigation={navigation} />,
     Weight: <WeightTab animal={animal} navigation={navigation} />,
     Health: <HealthTab animalId={animalId} navigation={navigation} />,
@@ -60,7 +64,7 @@ export default function AnimalDetailScreen({ route, navigation }: ScreenProps<'A
         <Animated.View style={[{ height: HERO + insets.top, backgroundColor: colors[tone] as string, overflow: 'hidden', borderBottomLeftRadius: 36, borderBottomRightRadius: 36 }]}>
           <Animated.View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: insets.top }, heroStyle]}>
             {animal.profilePhotoUrl ? (
-              <Image source={{ uri: animal.profilePhotoUrl }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
+              <Image source={{ uri: mediaUri(animal.profilePhotoUrl) }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
             ) : (
               <Doodle main={SPECIES_ICON[animal.species]} satellites={['scale-bathroom', 'stethoscope', 'pill']} fill={toneStrong[tone]} size={210} />
             )}
@@ -78,8 +82,9 @@ export default function AnimalDetailScreen({ route, navigation }: ScreenProps<'A
             </Text>
             {animal.status !== 'ACTIVE' ? <View style={{ marginTop: 8 }}><Badge text={titleCase(animal.status)} color={colors.danger} light /></View> : null}
           </Animated.View>
-          <View style={{ marginTop: spacing.lg, marginBottom: spacing.lg }}>
-            <SegmentTabs options={tabs} value={tab} onChange={setTab} labels={Object.fromEntries(tabs.map((t) => [t, t]))} />
+          <View style={{ marginTop: spacing.lg }}><SharedBanner animalId={animalId} /></View>
+          <View style={{ marginBottom: spacing.lg }}>
+            <SegmentTabs options={tabs} value={tab} onChange={setTab} labels={Object.fromEntries(tabs.map((t) => [t, t === 'Assistant' ? '✦ AI' : t]))} />
           </View>
           <Animated.View key={tab} entering={RFadeIn.duration(250)}>{body}</Animated.View>
         </View>
@@ -93,7 +98,9 @@ export default function AnimalDetailScreen({ route, navigation }: ScreenProps<'A
         </Animated.View>
         <View style={[styles.rowCenter, { gap: 8 }]}>
           <IconButton icon="sparkles-outline" onPress={() => navigation.navigate('Chat', { expert: 'GENERAL_VET', animalId })} accessibilityLabel="Ask AI vet" />
-          <IconButton icon="create-outline" onPress={() => navigation.navigate('AnimalForm', { animalId })} accessibilityLabel="Edit" />
+          {animal.access?.permissions.includes('edit') !== false ? (
+            <IconButton icon="create-outline" onPress={() => navigation.navigate('AnimalForm', { animalId })} accessibilityLabel="Edit" />
+          ) : null}
         </View>
       </View>
     </View>

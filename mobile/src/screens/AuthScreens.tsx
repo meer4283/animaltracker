@@ -7,9 +7,12 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../auth/AuthContext';
 import { errorMessage } from '../api/client';
-import { Button, Field, IconButton, RichText, RichTitle, Screen } from '../components/UI';
+import { Button, Field, IconButton, RichText, RichTitle, Screen, styles } from '../components/UI';
 import Doodle from '../components/Doodle';
 import ServerSetting from '../components/ServerSetting';
+import { PasswordField, PasswordStrength } from '../components/AuthInputs';
+import { Icon } from '../components/Icon';
+import { serverFieldErrors, validateEmail, validateName, validatePassword, validatePhone } from '../utils/validation';
 import type { MdiName } from '../components/Icon';
 import { colors, spacing, type } from '../theme';
 import type { ScreenProps } from '../navigation/types';
@@ -152,8 +155,12 @@ export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+
   const submit = async () => {
-    if (!email || !password) return Alert.alert('Missing details', 'Enter your email and password.');
+    const next = { email: validateEmail(email), password: password ? undefined : 'Password is required' };
+    setErrors(next);
+    if (next.email || next.password) return;
     setLoading(true);
     try {
       await signIn(email.trim(), password);
@@ -168,9 +175,12 @@ export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
     <Screen bottomInset={40}>
       <AuthHeader onBack={() => navigation.goBack()} title="Welcome **back**,\nlet's check\non the **herd**" />
       <Animated.View entering={FadeInDown.delay(120).springify()}>
-        <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" autoComplete="email" placeholder="you@farm.com" />
-        <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" onSubmitEditing={submit} placeholder="••••••••" />
-        <Button title="Log In" iconRight="arrow-forward" onPress={submit} loading={loading} style={{ marginTop: spacing.sm }} />
+        <Field label="Email" value={email} onChangeText={(v) => { setEmail(v); if (errors.email) setErrors((x) => ({ ...x, email: undefined })); }} error={errors.email} autoCapitalize="none" keyboardType="email-address" autoComplete="email" placeholder="you@farm.com" />
+        <PasswordField label="Password" value={password} onChangeText={(v) => { setPassword(v); if (errors.password) setErrors((x) => ({ ...x, password: undefined })); }} error={errors.password} autoComplete="password" onSubmitEditing={submit} placeholder="••••••••" />
+        <Pressable onPress={() => navigation.navigate('ForgotPassword', { email: email.trim() || undefined })} hitSlop={8} style={{ alignSelf: 'flex-end', marginTop: -spacing.sm, marginBottom: spacing.lg }}>
+          <Text style={[type.small, { color: colors.ink, fontWeight: '700' }]}>Forgot password?</Text>
+        </Pressable>
+        <Button title="Log In" iconRight="arrow-forward" onPress={submit} loading={loading} />
         <Pressable onPress={() => navigation.replace('Register')} style={{ marginTop: spacing.xl, alignItems: 'center' }}>
           <Text style={type.small}>
             Don't have account? <Text style={{ color: colors.ink, fontWeight: '700' }}>Create now</Text>
@@ -182,25 +192,52 @@ export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
   );
 }
 
+type RegForm = { name: string; email: string; password: string; confirm: string; farmName: string; phone: string };
+
+function validateRegister(f: RegForm) {
+  return {
+    name: validateName(f.name),
+    email: validateEmail(f.email),
+    password: f.password ? validatePassword(f.password, f.email) : 'Password is required',
+    confirm: f.confirm !== f.password ? 'Passwords do not match' : undefined,
+    phone: validatePhone(f.phone),
+    farmName: f.farmName.trim().length > 150 ? 'Farm name is too long' : undefined,
+  } as Partial<Record<keyof RegForm, string>>;
+}
+
 export function RegisterScreen({ navigation }: ScreenProps<'Register'>) {
   const { signUp } = useAuth();
-  const [form, setForm] = useState({ name: '', email: '', password: '', farmName: '', phone: '' });
+  const [form, setForm] = useState<RegForm>({ name: '', email: '', password: '', confirm: '', farmName: '', phone: '' });
+  const [touched, setTouched] = useState<Partial<Record<keyof RegForm, boolean>>>({});
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
-  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const errors = validateRegister(form);
+  const show = (k: keyof RegForm) => (submitted || touched[k] ? errors[k] : undefined) || serverErrors[k];
+  const set = (k: keyof RegForm) => (v: string) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    if (serverErrors[k]) setServerErrors(({ [k]: _drop, ...rest }) => rest);
+  };
+  const blur = (k: keyof RegForm) => () => setTouched((t) => ({ ...t, [k]: true }));
+  const valid = Object.values(errors).every((e) => !e);
 
   const submit = async () => {
+    setSubmitted(true);
+    if (!valid) return;
     setLoading(true);
     try {
       await signUp({
         name: form.name.trim(),
-        email: form.email.trim(),
+        email: form.email.trim().toLowerCase(),
         password: form.password,
         farmName: form.farmName.trim() || undefined,
         phone: form.phone.trim() || undefined,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
     } catch (e) {
-      Alert.alert('Sign up failed', errorMessage(e));
+      const fe = serverFieldErrors(e);
+      if (Object.keys(fe).length) setServerErrors(fe);
+      else Alert.alert('Sign up failed', errorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -210,19 +247,29 @@ export function RegisterScreen({ navigation }: ScreenProps<'Register'>) {
     <Screen bottomInset={40}>
       <AuthHeader onBack={() => navigation.goBack()} title="Create your\n**farm** account" />
       <Animated.View entering={FadeInDown.delay(120).springify()}>
-        <Field label="Full name" value={form.name} onChangeText={set('name')} />
-        <Field label="Email" value={form.email} onChangeText={set('email')} autoCapitalize="none" keyboardType="email-address" />
-        <Field label="Password" value={form.password} onChangeText={set('password')} secureTextEntry placeholder="8+ characters, letters and numbers" />
-        <Field label="Farm name (optional)" value={form.farmName} onChangeText={set('farmName')} />
-        <Field label="Phone (optional)" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
-        <Button title="Create account" iconRight="arrow-forward" onPress={submit} loading={loading} />
-        <Text style={[type.small, { textAlign: 'center', marginTop: spacing.lg }]}>Your records are private to your account.</Text>
+        <Field label="Full name" value={form.name} onChangeText={set('name')} onBlur={blur('name')} error={show('name')} autoComplete="name" textContentType="name" placeholder="Ayesha Khan" />
+        <Field label="Email" value={form.email} onChangeText={set('email')} onBlur={blur('email')} error={show('email')} autoCapitalize="none" keyboardType="email-address" autoComplete="email" placeholder="you@farm.com" />
+        <PasswordField label="Password" value={form.password} onChangeText={set('password')} onBlur={blur('password')} error={submitted || serverErrors.password ? show('password') : undefined} autoComplete="new-password" textContentType="newPassword" placeholder="At least 8 characters" />
+        <PasswordStrength password={form.password} email={form.email} />
+        <PasswordField label="Confirm password" value={form.confirm} onChangeText={set('confirm')} onBlur={blur('confirm')} error={form.confirm ? show('confirm') : submitted ? errors.confirm : undefined} autoComplete="new-password" textContentType="newPassword" placeholder="Type it again" />
+        <Field label="Farm name (optional)" value={form.farmName} onChangeText={set('farmName')} error={show('farmName')} placeholder="Green Valley Dairy" />
+        <Field label="Phone (optional)" value={form.phone} onChangeText={set('phone')} onBlur={blur('phone')} error={show('phone')} keyboardType="phone-pad" autoComplete="tel" placeholder="+92 300 1234567" />
+        <Button title="Create account" iconRight="arrow-forward" onPress={submit} loading={loading} disabled={submitted && !valid} />
+        <View style={[styles.rowCenter, { justifyContent: 'center', marginTop: spacing.lg }]}>
+          <Icon name="mail-outline" size={14} color={colors.muted} />
+          <Text style={[type.small, { marginLeft: 6 }]}>We'll email you a code to verify your address.</Text>
+        </View>
+        <Pressable onPress={() => navigation.replace('Login')} style={{ marginTop: spacing.lg, alignItems: 'center' }}>
+          <Text style={type.small}>
+            Already have an account? <Text style={{ color: colors.ink, fontWeight: '700' }}>Log in</Text>
+          </Text>
+        </Pressable>
       </Animated.View>
     </Screen>
   );
 }
 
-function AuthHeader({ title, onBack }: { title: string; onBack: () => void }) {
+export function AuthHeader({ title, onBack }: { title: string; onBack: () => void }) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{ paddingTop: insets.top, marginBottom: spacing.xxl }}>

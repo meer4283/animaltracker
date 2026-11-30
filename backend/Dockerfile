@@ -12,8 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
-# Full install so the Prisma CLI can generate the client (postinstall), then drop dev deps.
-RUN npm ci --no-audit --no-fund && npm prune --omit=dev --no-audit --no-fund
+# Full install so the Prisma CLI can generate the client (postinstall) and tsc can build.
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 # ---------- runtime ----------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
@@ -31,6 +34,8 @@ WORKDIR /app
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json package-lock.json .sequelizerc ./
 COPY --chown=node:node prisma ./prisma
+COPY --from=build --chown=node:node /app/dist ./dist
+# Migrations/seeders (sequelize-cli) live in src/database; seeders reuse the TS services via tsx.
 COPY --chown=node:node src ./src
 COPY --chown=node:node docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh \

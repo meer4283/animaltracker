@@ -172,6 +172,8 @@ enum NotificationType {
   AI_REPORT_READY
   WEIGHT_ALERT
   SYSTEM
+  WEATHER_ALERT
+  STOCK_ALERT
 }
 
 enum AiExpert {
@@ -180,6 +182,7 @@ enum AiExpert {
   GYNECOLOGIST
   NUTRITIONIST
   GROWTH_ANALYST
+  CARETAKER
 }
 
 enum AiMessageRole {
@@ -209,38 +212,192 @@ enum RiskLevel {
   URGENT
 }
 
+enum ItemCategory {
+  FEED
+  MEDICINE
+  DEWORMER
+  VACCINE
+  SUPPLEMENT
+  FUEL
+  EQUIPMENT
+  BEDDING
+  CLEANING
+  OTHER
+}
+
+enum ExpenseCategory {
+  FEED
+  MEDICINE
+  VET
+  FUEL
+  LABOR
+  EQUIPMENT
+  SUPPLIES
+  UTILITIES
+  TRANSPORT
+  MAINTENANCE
+  ANIMAL_PURCHASE
+  OTHER
+}
+
+enum StockMovementType {
+  OPENING
+  PURCHASE
+  USAGE
+  ADJUSTMENT
+  WASTE
+}
+
+enum InsightScope {
+  ANIMAL_BRIEF
+  WEATHER_PLAN
+}
+
+enum WeatherAlertKind {
+  HEAT
+  COLD
+  STORM
+}
+
+enum MediaType {
+  PHOTO
+  VIDEO
+}
+
+enum OtpPurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFY
+}
+
+enum TeamRole {
+  VIEWER
+  EDITOR
+  MANAGER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+}
+
 // ----------------------------- Models --------------------------------
 
 model User {
-  id           Int       @id @default(autoincrement())
-  name         String    @db.VarChar(120)
-  email        String    @unique @db.VarChar(191)
-  phone        String?   @db.VarChar(32)
-  passwordHash String    @map("password_hash") @db.VarChar(255)
-  role         UserRole  @default(OWNER)
-  farmName     String?   @map("farm_name") @db.VarChar(150)
-  timezone     String    @default("UTC") @db.VarChar(64)
-  isActive     Boolean   @default(true) @map("is_active")
-  lastLoginAt  DateTime? @map("last_login_at") @db.DateTime(3)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(120)
+  email           String    @unique @db.VarChar(191)
+  emailVerifiedAt DateTime? @map("email_verified_at") @db.DateTime(3)
+  phone           String?   @db.VarChar(32)
+  passwordHash    String    @map("password_hash") @db.VarChar(255)
+  role            UserRole  @default(OWNER)
+  farmName        String?   @map("farm_name") @db.VarChar(150)
+  farmLocation    String?   @map("farm_location") @db.VarChar(150)
+  farmLatitude    Decimal?  @map("farm_latitude") @db.Decimal(9, 6)
+  farmLongitude   Decimal?  @map("farm_longitude") @db.Decimal(9, 6)
+  timezone        String    @default("UTC") @db.VarChar(64)
+  currency        String    @default("USD") @db.VarChar(8)
+  language        String    @default("en") @db.VarChar(8)
+  emailAlerts     Boolean   @default(true) @map("email_alerts")
+  emailAlertTypes Json?     @map("email_alert_types")
+  weatherAlerts   Boolean   @default(true) @map("weather_alerts")
+  isActive        Boolean   @default(true) @map("is_active")
+  lastLoginAt     DateTime? @map("last_login_at") @db.DateTime(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
 
-  refreshTokens   RefreshToken[]
-  deviceTokens    DeviceToken[]
-  animals         Animal[]
-  photos          Photo[]
-  weightRecords   WeightRecord[]
-  healthRecords   HealthRecord[]
-  reproduction    ReproductionRecord[]
-  activities      Activity[]
-  medications     Medication[]
-  dosesGiven      MedicationDose[]
-  reminders       Reminder[]
-  notifications   Notification[]
-  aiConversations AiConversation[]
-  aiReports       AiReport[]
+  refreshTokens    RefreshToken[]
+  deviceTokens     DeviceToken[]
+  animals          Animal[]
+  photos           Photo[]
+  weightRecords    WeightRecord[]
+  healthRecords    HealthRecord[]
+  reproduction     ReproductionRecord[]
+  activities       Activity[]
+  medications      Medication[]
+  dosesGiven       MedicationDose[]
+  reminders        Reminder[]
+  notifications    Notification[]
+  aiConversations  AiConversation[]
+  aiReports        AiReport[]
+  otps             EmailOtp[]
+  teamMembers      TeamMember[]         @relation("TeamOwner")
+  memberships      TeamMember[]         @relation("TeamMember")
+  invitedMembers   TeamMember[]         @relation("TeamInviter")
+  invitations      Invitation[]         @relation("InvitationOwner")
+  sentInvitations  Invitation[]         @relation("InvitationInviter")
+  acceptedInvites  Invitation[]         @relation("InvitationAcceptor")
+  insights         AiInsight[]
+  weatherAlertLog  WeatherAlertLog[]
+  inventoryItems   InventoryItem[]      @relation("ItemOwner")
+  itemsCreated     InventoryItem[]      @relation("ItemCreator")
+  expenses         Expense[]            @relation("ExpenseOwner")
+  expensesCreated  Expense[]            @relation("ExpenseCreator")
+  expensesPaid     Expense[]            @relation("ExpensePayer")
+  stockMovements   StockMovement[]      @relation("MovementOwner")
+  movementsCreated StockMovement[]      @relation("MovementCreator")
 
   @@map("users")
+}
+
+model EmailOtp {
+  id         Int        @id @default(autoincrement())
+  userId     Int        @map("user_id")
+  purpose    OtpPurpose
+  codeHash   String     @map("code_hash") @db.VarChar(128)
+  attempts   Int        @default(0)
+  expiresAt  DateTime   @map("expires_at") @db.DateTime(3)
+  consumedAt DateTime?  @map("consumed_at") @db.DateTime(3)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("email_otps")
+}
+
+/// A member gets `role` on every animal owned by `ownerId`.
+model TeamMember {
+  id        Int      @id @default(autoincrement())
+  ownerId   Int      @map("owner_id")
+  memberId  Int      @map("member_id")
+  role      TeamRole @default(VIEWER)
+  invitedBy Int?     @map("invited_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner   User  @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  member  User  @relation("TeamMember", fields: [memberId], references: [id], onDelete: Cascade)
+  inviter User? @relation("TeamInviter", fields: [invitedBy], references: [id], onDelete: SetNull)
+
+  @@unique([ownerId, memberId], map: "team_members_owner_member")
+  @@index([memberId])
+  @@map("team_members")
+}
+
+model Invitation {
+  id         Int              @id @default(autoincrement())
+  ownerId    Int              @map("owner_id")
+  invitedBy  Int?             @map("invited_by")
+  email      String           @db.VarChar(191)
+  role       TeamRole         @default(VIEWER)
+  codeHash   String           @unique @map("code_hash") @db.VarChar(128)
+  status     InvitationStatus @default(PENDING)
+  message    String?          @db.VarChar(500)
+  expiresAt  DateTime         @map("expires_at") @db.DateTime(3)
+  acceptedBy Int?             @map("accepted_by")
+  acceptedAt DateTime?        @map("accepted_at") @db.DateTime(3)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner    User  @relation("InvitationOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  inviter  User? @relation("InvitationInviter", fields: [invitedBy], references: [id], onDelete: SetNull)
+  acceptor User? @relation("InvitationAcceptor", fields: [acceptedBy], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, status])
+  @@index([email, status])
+  @@map("invitations")
 }
 
 model RefreshToken {
@@ -303,9 +460,9 @@ model Animal {
   createdAt        DateTime        @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt        DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
 
-  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  dam         Animal?  @relation("AnimalDam", fields: [damId], references: [id], onDelete: SetNull)
-  sire        Animal?  @relation("AnimalSire", fields: [sireId], references: [id], onDelete: SetNull)
+  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  dam             Animal?  @relation("AnimalDam", fields: [damId], references: [id], onDelete: SetNull)
+  sire            Animal?  @relation("AnimalSire", fields: [sireId], references: [id], onDelete: SetNull)
   offspringAsDam  Animal[] @relation("AnimalDam")
   offspringAsSire Animal[] @relation("AnimalSire")
 
@@ -320,23 +477,28 @@ model Animal {
   aiConversations AiConversation[]
   aiReports       AiReport[]
 
+  expenses       Expense[]
+  stockMovements StockMovement[]
+
   @@unique([ownerId, tagNumber], map: "animals_owner_tag_unique")
   @@index([ownerId, status])
   @@map("animals")
 }
 
 model Photo {
-  id             Int      @id @default(autoincrement())
-  animalId       Int      @map("animal_id")
-  uploadedBy     Int      @map("uploaded_by")
-  fileName       String   @map("file_name") @db.VarChar(255)
-  url            String   @db.VarChar(500)
-  mimeType       String   @map("mime_type") @db.VarChar(64)
-  sizeBytes      Int      @map("size_bytes")
-  caption        String?  @db.VarChar(255)
-  weightKgAtTime Float?   @map("weight_kg_at_time")
-  takenAt        DateTime @default(now()) @map("taken_at") @db.DateTime(3)
-  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  id             Int       @id @default(autoincrement())
+  animalId       Int       @map("animal_id")
+  uploadedBy     Int       @map("uploaded_by")
+  fileName       String    @map("file_name") @db.VarChar(255)
+  url            String    @db.VarChar(500)
+  mediaType      MediaType @default(PHOTO) @map("media_type")
+  mimeType       String    @map("mime_type") @db.VarChar(64)
+  sizeBytes      BigInt    @map("size_bytes")
+  durationSec    Float?    @map("duration_sec")
+  caption        String?   @db.VarChar(255)
+  weightKgAtTime Float?    @map("weight_kg_at_time")
+  takenAt        DateTime  @default(now()) @map("taken_at") @db.DateTime(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime(3)
 
   animal    Animal     @relation(fields: [animalId], references: [id], onDelete: Cascade)
   uploader  User       @relation(fields: [uploadedBy], references: [id], onDelete: Cascade)
@@ -388,25 +550,27 @@ model HealthRecord {
   recorder    User?        @relation(fields: [recordedBy], references: [id], onDelete: SetNull)
   medications Medication[]
 
+  stockMovements StockMovement[]
+
   @@index([animalId, recordedAt])
   @@index([nextDueDate])
   @@map("health_records")
 }
 
 model ReproductionRecord {
-  id               Int                   @id @default(autoincrement())
-  animalId         Int                   @map("animal_id")
-  recordedBy       Int?                  @map("recorded_by")
-  eventType        ReproductionEventType @map("event_type")
-  eventDate        DateTime              @map("event_date") @db.DateTime(3)
-  sireInfo         String?               @map("sire_info") @db.VarChar(191)
-  pregnancyResult  PregnancyResult?      @map("pregnancy_result")
-  expectedDueDate  DateTime?             @map("expected_due_date") @db.Date
-  offspringCount   Int?                  @map("offspring_count")
-  complications    String?               @db.Text
-  notes            String?               @db.Text
-  createdAt        DateTime              @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt        DateTime              @updatedAt @map("updated_at") @db.DateTime(3)
+  id              Int                   @id @default(autoincrement())
+  animalId        Int                   @map("animal_id")
+  recordedBy      Int?                  @map("recorded_by")
+  eventType       ReproductionEventType @map("event_type")
+  eventDate       DateTime              @map("event_date") @db.DateTime(3)
+  sireInfo        String?               @map("sire_info") @db.VarChar(191)
+  pregnancyResult PregnancyResult?      @map("pregnancy_result")
+  expectedDueDate DateTime?             @map("expected_due_date") @db.Date
+  offspringCount  Int?                  @map("offspring_count")
+  complications   String?               @db.Text
+  notes           String?               @db.Text
+  createdAt       DateTime              @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.DateTime(3)
 
   animal   Animal @relation(fields: [animalId], references: [id], onDelete: Cascade)
   recorder User?  @relation(fields: [recordedBy], references: [id], onDelete: SetNull)
@@ -438,30 +602,34 @@ model Activity {
 }
 
 model Medication {
-  id             Int              @id @default(autoincrement())
-  animalId       Int              @map("animal_id")
-  createdBy      Int?             @map("created_by")
-  healthRecordId Int?             @map("health_record_id")
-  name           String           @db.VarChar(191)
-  dosage         String           @db.VarChar(64)
-  route          MedicationRoute  @default(ORAL)
-  purpose        String?          @db.VarChar(255)
-  intervalHours  Int              @map("interval_hours")
-  startAt        DateTime         @map("start_at") @db.DateTime(3)
-  endAt          DateTime?        @map("end_at") @db.DateTime(3)
-  totalDoses     Int?             @map("total_doses")
-  withdrawalDays Int?             @map("withdrawal_days")
-  prescribedBy   String?          @map("prescribed_by") @db.VarChar(120)
-  instructions   String?          @db.Text
-  status         MedicationStatus @default(ACTIVE)
-  alertsEnabled  Boolean          @default(true) @map("alerts_enabled")
-  createdAt      DateTime         @default(now()) @map("created_at") @db.DateTime(3)
-  updatedAt      DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
+  id              Int              @id @default(autoincrement())
+  animalId        Int              @map("animal_id")
+  createdBy       Int?             @map("created_by")
+  healthRecordId  Int?             @map("health_record_id")
+  inventoryItemId Int?             @map("inventory_item_id")
+  doseAmount      Decimal?         @map("dose_amount") @db.Decimal(12, 3)
+  name            String           @db.VarChar(191)
+  dosage          String           @db.VarChar(64)
+  route           MedicationRoute  @default(ORAL)
+  purpose         String?          @db.VarChar(255)
+  intervalHours   Int              @map("interval_hours")
+  startAt         DateTime         @map("start_at") @db.DateTime(3)
+  endAt           DateTime?        @map("end_at") @db.DateTime(3)
+  totalDoses      Int?             @map("total_doses")
+  withdrawalDays  Int?             @map("withdrawal_days")
+  prescribedBy    String?          @map("prescribed_by") @db.VarChar(120)
+  instructions    String?          @db.Text
+  status          MedicationStatus @default(ACTIVE)
+  alertsEnabled   Boolean          @default(true) @map("alerts_enabled")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.DateTime(3)
 
   animal       Animal           @relation(fields: [animalId], references: [id], onDelete: Cascade)
   creator      User?            @relation(fields: [createdBy], references: [id], onDelete: SetNull)
   healthRecord HealthRecord?    @relation(fields: [healthRecordId], references: [id], onDelete: SetNull)
   doses        MedicationDose[]
+
+  inventoryItem InventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
 
   @@index([animalId, status])
   @@map("medications")
@@ -551,6 +719,7 @@ model AiMessage {
   conversationId Int           @map("conversation_id")
   role           AiMessageRole
   content        String        @db.MediumText
+  audioUrl       String?       @map("audio_url") @db.VarChar(500)
   /// provider/model that actually produced an ASSISTANT message
   provider       String?       @db.VarChar(32)
   model          String?       @db.VarChar(64)
@@ -588,4 +757,136 @@ model AiReport {
 
   @@index([animalId, createdAt])
   @@map("ai_reports")
+}
+
+/// Cached daily AI output: an animal's brief or a herd's weather plan.
+model AiInsight {
+  id          Int          @id @default(autoincrement())
+  scope       InsightScope
+  refId       Int          @map("ref_id")
+  insightDate DateTime     @map("insight_date") @db.Date
+  provider    String?      @db.VarChar(32)
+  model       String?      @db.VarChar(64)
+  content     Json
+  createdBy   Int?         @map("created_by")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@unique([scope, refId, insightDate], map: "ai_insights_scope_ref_date")
+  @@map("ai_insights")
+}
+
+/// One weather alert per herd owner, day and kind.
+model WeatherAlertLog {
+  id        Int              @id @default(autoincrement())
+  ownerId   Int              @map("owner_id")
+  alertDate DateTime         @map("alert_date") @db.Date
+  kind      WeatherAlertKind
+  level     String           @db.VarChar(16)
+  createdAt DateTime         @default(now()) @map("created_at") @db.DateTime(3)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, alertDate, kind], map: "weather_alert_once")
+  @@map("weather_alert_log")
+}
+
+/// Something the farm keeps in stock, tracked in a base unit (ml, kg, L, dose...).
+model InventoryItem {
+  id                Int          @id @default(autoincrement())
+  ownerId           Int          @map("owner_id")
+  name              String       @db.VarChar(150)
+  category          ItemCategory @default(OTHER)
+  unit              String       @db.VarChar(16)
+  packLabel         String?      @map("pack_label") @db.VarChar(32)
+  packSize          Decimal?     @map("pack_size") @db.Decimal(14, 3)
+  quantity          Decimal      @default(0) @db.Decimal(14, 3)
+  avgUnitCost       Decimal      @default(0) @map("avg_unit_cost") @db.Decimal(14, 4)
+  lowStockThreshold Decimal?     @map("low_stock_threshold") @db.Decimal(14, 3)
+  expiryDate        DateTime?    @map("expiry_date") @db.Date
+  supplier          String?      @db.VarChar(120)
+  notes             String?      @db.VarChar(1000)
+  photoUrl          String?      @map("photo_url") @db.VarChar(500)
+  archived          Boolean      @default(false)
+  lowStockAlertedAt DateTime?    @map("low_stock_alerted_at") @db.DateTime(3)
+  expiryAlertedAt   DateTime?    @map("expiry_alerted_at") @db.DateTime(3)
+  createdBy         Int?         @map("created_by")
+  createdAt         DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner       User            @relation("ItemOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator     User?           @relation("ItemCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  movements   StockMovement[]
+  expenses    Expense[]
+  medications Medication[]
+
+  @@index([ownerId, archived])
+  @@map("inventory_items")
+}
+
+model Expense {
+  id          Int             @id @default(autoincrement())
+  ownerId     Int             @map("owner_id")
+  category    ExpenseCategory @default(OTHER)
+  amount      Decimal         @db.Decimal(12, 2)
+  currency    String          @db.VarChar(8)
+  spentAt     DateTime        @map("spent_at") @db.DateTime(3)
+  description String          @db.VarChar(255)
+  vendor      String?         @db.VarChar(120)
+  animalId    Int?            @map("animal_id")
+  itemId      Int?            @map("item_id")
+  receiptUrl  String?         @map("receipt_url") @db.VarChar(500)
+  receiptMime String?         @map("receipt_mime") @db.VarChar(64)
+  paidById    Int?            @map("paid_by_id")
+  createdBy   Int?            @map("created_by")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner     User            @relation("ExpenseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator   User?           @relation("ExpenseCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  animal    Animal?         @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  item      InventoryItem?  @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  paidBy    User?           @relation("ExpensePayer", fields: [paidById], references: [id], onDelete: SetNull)
+  movements StockMovement[]
+
+  @@index([ownerId, spentAt])
+  @@index([animalId])
+  @@index([ownerId, paidById])
+  @@map("expenses")
+}
+
+/// Signed stock change in the item's base unit (+ in, - out).
+model StockMovement {
+  id             Int               @id @default(autoincrement())
+  itemId         Int               @map("item_id")
+  ownerId        Int               @map("owner_id")
+  type           StockMovementType
+  quantity       Decimal           @db.Decimal(14, 3)
+  unitCost       Decimal           @default(0) @map("unit_cost") @db.Decimal(14, 4)
+  totalCost      Decimal           @default(0) @map("total_cost") @db.Decimal(12, 2)
+  animalId       Int?              @map("animal_id")
+  batchId        String?           @map("batch_id") @db.VarChar(36)
+  expenseId      Int?              @map("expense_id")
+  healthRecordId Int?              @map("health_record_id")
+  refType        String?           @map("ref_type") @db.VarChar(32)
+  refId          Int?              @map("ref_id")
+  note           String?           @db.VarChar(500)
+  occurredAt     DateTime          @map("occurred_at") @db.DateTime(3)
+  createdBy      Int?              @map("created_by")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+
+  item         InventoryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  owner        User          @relation("MovementOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator      User?         @relation("MovementCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  animal       Animal?       @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  expense      Expense?      @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  healthRecord HealthRecord? @relation(fields: [healthRecordId], references: [id], onDelete: SetNull)
+
+  @@index([itemId, occurredAt])
+  @@index([ownerId, occurredAt])
+  @@index([animalId])
+  @@index([batchId])
+  @@index([refType, refId])
+  @@map("stock_movements")
 }

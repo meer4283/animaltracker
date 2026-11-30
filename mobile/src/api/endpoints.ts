@@ -3,9 +3,24 @@ import type {
   Activity, AiConversation, AiMessage, AiReport, Animal, AnimalDetail, AuthResponse, Dashboard, Dose,
   DoseWithMed, Expert, GrowthResponse, HealthRecord, Medication, MedStats, Notification, Paged, Photo,
   Reminder, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
+  TeamOverview, TeamRole, Invitation, TeamMember, SharedFarm, AdminUser, AdminStats,
+  HerdWeather, GeoPlace, WeatherPlan, AnimalAssistant, AnimalBrief,
+  InventoryItem, StockMovementRow, Expense, FarmSummary, AnimalCosts, MedStock,
+  FarmPerson, Language, VoiceReply,
 } from './types';
 
 type Body = Record<string, unknown>;
+export type UploadFile = { uri: string; type: string; name: string };
+
+/** POST a single file as multipart/form-data. */
+function upload<T>(url: string, field: string, file: UploadFile, fields: Record<string, string | number | boolean | null | undefined> = {}, timeout = 120000) {
+  const form = new FormData();
+  form.append(field, file as unknown as Blob);
+  for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null && v !== '') form.append(k, String(v));
+  return api
+    .post<T>(url, form, { headers: { 'Content-Type': 'multipart/form-data' }, transformRequest: (d) => d, timeout })
+    .then((r) => r.data);
+}
 
 export const authApi = {
   login: (email: string, password: string) => api.post<AuthResponse>('/auth/login', { email, password }).then((r) => r.data),
@@ -15,6 +30,44 @@ export const authApi = {
   updateMe: (body: Body) => api.patch<{ user: User }>('/auth/me', body).then((r) => r.data.user),
   changePassword: (currentPassword: string, newPassword: string) =>
     api.post<{ accessToken: string; refreshToken: string }>('/auth/change-password', { currentPassword, newPassword }).then((r) => r.data),
+  // Email verification
+  verifyEmail: (code: string) => api.post<{ user: User }>('/auth/verify-email', { code }).then((r) => r.data.user),
+  resendVerification: () => api.post<{ sent: boolean; alreadyVerified?: boolean }>('/auth/resend-verification').then((r) => r.data),
+  testEmail: () => api.post('/auth/me/test-email'),
+  // Push notifications (FCM device tokens)
+  registerDevice: (token: string, platform: 'IOS' | 'ANDROID') => api.post('/auth/device-tokens', { token, platform }),
+  unregisterDevice: (token: string) => api.delete('/auth/device-tokens', { data: { token } }),
+  testPush: () => api.post<{ devices: number; delivered: number; removed: number }>('/auth/me/test-push').then((r) => r.data),
+  // Forgot password (no auth)
+  forgotPassword: (email: string) =>
+    api.post<{ message: string; expiresInMinutes: number; retryAfter: number }>('/auth/forgot-password', { email }).then((r) => r.data),
+  verifyResetCode: (email: string, code: string) =>
+    api.post<{ resetToken: string }>('/auth/verify-reset-code', { email, code }).then((r) => r.data.resetToken),
+  resetPassword: (resetToken: string, password: string) =>
+    api.post<AuthResponse>('/auth/reset-password', { resetToken, password }).then((r) => r.data),
+};
+
+export const teamApi = {
+  overview: () => api.get<TeamOverview>('/team').then((r) => r.data),
+  invite: (email: string, role: TeamRole, message?: string) =>
+    api.post<{ invitation: Invitation; code: string }>('/team/invitations', { email, role, message }).then((r) => r.data),
+  resend: (id: number) => api.post<{ invitation: Invitation; code: string }>(`/team/invitations/${id}/resend`).then((r) => r.data),
+  revoke: (id: number) => api.delete(`/team/invitations/${id}`),
+  incoming: () => api.get<{ items: Invitation[]; requiresVerification: boolean }>('/team/invitations/incoming').then((r) => r.data),
+  acceptCode: (code: string) => api.post<{ owner: SharedFarm['owner']; role: TeamRole }>('/team/invitations/accept', { code }).then((r) => r.data),
+  accept: (id: number) => api.post<{ owner: SharedFarm['owner']; role: TeamRole }>(`/team/invitations/${id}/accept`).then((r) => r.data),
+  decline: (id: number) => api.post(`/team/invitations/${id}/decline`),
+  setRole: (memberId: number, role: TeamRole) => api.patch<{ member: TeamMember }>(`/team/members/${memberId}`, { role }).then((r) => r.data.member),
+  removeMember: (memberId: number) => api.delete(`/team/members/${memberId}`),
+  leave: (membershipId: number) => api.delete(`/team/farms/${membershipId}`),
+};
+
+export const adminApi = {
+  stats: () => api.get<AdminStats>('/admin/stats').then((r) => r.data),
+  users: (params: { q?: string; status?: string; page?: number }) =>
+    api.get<Paged<AdminUser>>('/admin/users', { params: { limit: 50, ...params } }).then((r) => r.data),
+  update: (id: number, body: { role?: string; isActive?: boolean }) =>
+    api.patch<{ user: AdminUser }>(`/admin/users/${id}`, body).then((r) => r.data.user),
 };
 
 export const animalsApi = {
@@ -52,7 +105,7 @@ export const reproductionApi = {
 export const medsApi = {
   list: (id: number) => api.get<{ items: Medication[] }>(`/animals/${id}/medications`).then((r) => r.data.items),
   get: (id: number, medId: number) =>
-    api.get<{ medication: Medication; doses: Dose[]; stats: MedStats }>(`/animals/${id}/medications/${medId}`).then((r) => r.data),
+    api.get<{ medication: Medication; doses: Dose[]; stats: MedStats; stock: MedStock | null }>(`/animals/${id}/medications/${medId}`).then((r) => r.data),
   add: (id: number, body: Body) => api.post(`/animals/${id}/medications`, body),
   update: (id: number, medId: number, body: Body) => api.patch(`/animals/${id}/medications/${medId}`, body),
   remove: (id: number, medId: number) => api.delete(`/animals/${id}/medications/${medId}`),
@@ -62,16 +115,13 @@ export const medsApi = {
 
 export const photosApi = {
   list: (id: number) => api.get<Paged<Photo>>(`/animals/${id}/photos`).then((r) => r.data.items),
-  upload: (id: number, file: { uri: string; type: string; name: string }, caption?: string, setAsProfile = false) => {
-    const form = new FormData();
-    form.append('photo', file as unknown as Blob);
-    if (caption) form.append('caption', caption);
-    form.append('setAsProfile', String(setAsProfile));
-    return api.post<{ photo: Photo }>(`/animals/${id}/photos`, form, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      transformRequest: (d) => d,
-    });
-  },
+  /** Photo or video (videos are never used as the profile picture). */
+  upload: (id: number, file: UploadFile, opts: { caption?: string; setAsProfile?: boolean; durationSec?: number } = {}) =>
+    upload<{ photo: Photo }>(`/animals/${id}/photos`, 'photo', file, {
+      caption: opts.caption,
+      setAsProfile: opts.setAsProfile ?? false,
+      durationSec: opts.durationSec != null ? Math.round(opts.durationSec) : undefined,
+    }, 300000),
   setProfile: (id: number, photoId: number) => api.post(`/animals/${id}/photos/${photoId}/profile`),
   remove: (id: number, photoId: number) => api.delete(`/animals/${id}/photos/${photoId}`),
 };
@@ -88,9 +138,64 @@ export const alertsApi = {
   updateReminder: (id: number, body: Body) => api.patch(`/reminders/${id}`, body),
 };
 
+export const farmApi = {
+  items: (params: { ownerId?: number; category?: string; q?: string; status?: string } = {}) =>
+    api.get<{ items: InventoryItem[]; currency: string; totals: { count: number; value: number; low: number; expiring: number } }>('/farm/items', { params }).then((r) => r.data),
+  item: (id: number) =>
+    api.get<{ item: InventoryItem; movements: StockMovementRow[]; currency: string; permissions: { edit: boolean; manage: boolean } }>(`/farm/items/${id}`).then((r) => r.data),
+  createItem: (body: Body) => api.post<{ item: InventoryItem }>('/farm/items', body).then((r) => r.data.item),
+  updateItem: (id: number, body: Body) => api.patch<{ item: InventoryItem }>(`/farm/items/${id}`, body).then((r) => r.data.item),
+  removeItem: (id: number) => api.delete(`/farm/items/${id}`),
+  setItemPhoto: (id: number, file: UploadFile) => upload<{ item: InventoryItem }>(`/farm/items/${id}/photo`, 'photo', file).then((d) => d.item),
+  removeItemPhoto: (id: number) => api.delete(`/farm/items/${id}/photo`),
+  purchase: (id: number, body: Body) => api.post<{ item: InventoryItem }>(`/farm/items/${id}/purchase`, body).then((r) => r.data),
+  use: (id: number, body: Body) =>
+    api.post<{ item: InventoryItem; used: number; cost: number; animals: number }>(`/farm/items/${id}/use`, body).then((r) => r.data),
+  adjust: (id: number, body: Body) => api.post<{ item: InventoryItem }>(`/farm/items/${id}/adjust`, body).then((r) => r.data),
+  undo: (movementId: number) => api.delete<{ item: InventoryItem; undone: number }>(`/farm/movements/${movementId}`).then((r) => r.data),
+  expenses: (params: { ownerId?: number; category?: string; animalId?: number; paidById?: number; from?: string; to?: string; page?: number } = {}) =>
+    api.get<Paged<Expense> & { total: number; currency: string }>('/farm/expenses', { params: { limit: 50, ...params } }).then((r) => r.data),
+  addExpense: (body: Body) => api.post<{ expense: Expense }>('/farm/expenses', body).then((r) => r.data.expense),
+  updateExpense: (id: number, body: Body) => api.patch<{ expense: Expense }>(`/farm/expenses/${id}`, body).then((r) => r.data.expense),
+  removeExpense: (id: number) => api.delete(`/farm/expenses/${id}`),
+  /** Owner + team members, for the "Paid by" picker. */
+  people: (ownerId?: number) => api.get<{ items: FarmPerson[] }>('/farm/people', { params: { ownerId } }).then((r) => r.data.items),
+  setReceipt: (id: number, file: UploadFile) => upload<{ expense: Expense }>(`/farm/expenses/${id}/receipt`, 'receipt', file).then((d) => d.expense),
+  removeReceipt: (id: number) => api.delete(`/farm/expenses/${id}/receipt`),
+  /** month = YYYY-MM. Short-lived link the phone can open without auth headers. */
+  exportLink: (month: string, ownerId?: number) =>
+    api.post<{ url: string; expiresInMinutes: number }>('/farm/expenses/export-link', { month, ownerId }).then((r) => r.data),
+  exportEmail: (month: string, ownerId?: number) =>
+    api.post<{ sentTo: string; queued?: boolean }>('/farm/expenses/export-email', { month, ownerId }).then((r) => r.data),
+  summary: (period: string, ownerId?: number) => api.get<FarmSummary>('/farm/summary', { params: { period, ownerId } }).then((r) => r.data),
+  animalCosts: (animalId: number) => api.get<AnimalCosts>(`/farm/animals/${animalId}/costs`).then((r) => r.data),
+};
+
+export const weatherApi = {
+  get: (ownerId?: number) => api.get<HerdWeather>('/weather', { params: { ownerId } }).then((r) => r.data),
+  geocode: (q: string) => api.get<{ items: GeoPlace[] }>('/weather/geocode', { params: { q } }).then((r) => r.data.items),
+  plan: (ownerId?: number) =>
+    api.get<{ plan: WeatherPlan | null; provider: string | null; aiEnabled: boolean }>('/weather/plan', { params: { ownerId } }).then((r) => r.data),
+  makePlan: (ownerId?: number, provider?: AiProviderKey | null, refresh = false) =>
+    api.post<{ plan: WeatherPlan; provider: string; cached: boolean }>('/weather/plan', { ownerId, provider, refresh }).then((r) => r.data),
+};
+
 export const aiApi = {
+  assistant: (animalId: number) => api.get<AnimalAssistant>(`/ai/animals/${animalId}/assistant`).then((r) => r.data),
+  brief: (animalId: number, provider?: AiProviderKey | null, refresh = false) =>
+    api.post<{ aiBrief: AnimalBrief }>(`/ai/animals/${animalId}/brief`, { provider, refresh }).then((r) => r.data.aiBrief),
   experts: () =>
-    api.get<{ items: Expert[]; enabled: boolean; providers: AiProviderInfo[] }>('/ai/experts').then((r) => r.data),
+    api.get<{ items: Expert[]; enabled: boolean; providers: AiProviderInfo[]; voice: boolean; languages: Language[] }>('/ai/experts').then((r) => r.data),
+  /** Ask by voice: continues conversationId, or starts a chat with expert / animal. */
+  voice: (file: UploadFile, opts: { conversationId?: number; expert?: ExpertKey; animalId?: number | null; provider?: AiProviderKey | null; speak?: boolean }) =>
+    upload<VoiceReply>('/ai/voice', 'audio', file, {
+      conversationId: opts.conversationId,
+      expert: opts.expert,
+      animalId: opts.animalId ?? undefined,
+      provider: opts.provider ?? undefined,
+      speak: opts.speak ?? true,
+    }, 180000),
+  speak: (messageId: number) => api.post<{ audioUrl: string }>(`/ai/messages/${messageId}/speak`).then((r) => r.data.audioUrl),
   conversations: () => api.get<Paged<AiConversation>>('/ai/conversations', { params: { limit: 50 } }).then((r) => r.data.items),
   conversation: (id: number) => api.get<{ conversation: AiConversation }>(`/ai/conversations/${id}`).then((r) => r.data.conversation),
   start: (expert: ExpertKey, message: string, animalId?: number | null, provider?: AiProviderKey | null) =>

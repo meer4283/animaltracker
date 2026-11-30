@@ -4,18 +4,23 @@ import Animated, { FadeInDown, FadeOutLeft, FadeOutUp, LinearTransition } from '
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { alertsApi, authApi } from '../api/endpoints';
+import { aiApi, alertsApi, authApi, teamApi } from '../api/endpoints';
+import { isPushConfigured, registerPush } from '../services/push';
 import { errorMessage, tokenStore } from '../api/client';
-import type { Notification } from '../api/types';
+import type { Language, Notification } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import {
-  BackBar, Badge, Button, Card, Chips, DateField, Empty, ErrorView, FadeIn, Field, IconButton, Loading, RichTitle,
+  BackBar, Badge, Button, Card, Chips, DateField, Empty, ErrorView, FadeIn, Field, IconButton, Loading, PressableScale, RichTitle,
   Screen, Section, SegmentTabs, TopBar, styles,
 } from '../components/UI';
 import { Icon, IonName } from '../components/Icon';
 import { ProviderSwitch } from '../components/ProviderSwitch';
+import { PasswordField, PasswordStrength } from '../components/AuthInputs';
+import { VerifyEmailBanner } from './AccountScreens';
+import { validatePassword } from '../utils/validation';
+import { CURRENCIES } from '../utils/money';
 import { clearDoseAlerts, syncDoseAlerts } from '../services/localAlerts';
-import { colors, spacing, Tone, type } from '../theme';
+import { colors, spacing, Tone, toneStrong, type } from '../theme';
 import { fmtDateTime, relative, titleCase } from '../utils/format';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -29,6 +34,8 @@ const KIND: Record<Notification['type'], { icon: IonName; tone: Tone }> = {
   AI_REPORT_READY: { icon: 'sparkles-outline', tone: 'lime' },
   WEIGHT_ALERT: { icon: 'trending-down-outline', tone: 'peach' },
   SYSTEM: { icon: 'information-circle-outline', tone: 'white' },
+  WEATHER_ALERT: { icon: 'partly-sunny-outline', tone: 'sky' },
+  STOCK_ALERT: { icon: 'cube-outline', tone: 'peach' },
 };
 
 export function AlertsScreen() {
@@ -41,6 +48,10 @@ export function AlertsScreen() {
   const open = async (n: Notification) => {
     if (!n.readAt) alertsApi.readNotification(n.id).then(() => qc.invalidateQueries({ queryKey: ['notifications'] }));
     const d = n.data || {};
+    if (d.screen === 'InventoryItem' && d.itemId) return nav.navigate('InventoryItem', { itemId: Number(d.itemId) });
+    if (d.screen === 'Weather') return nav.navigate('Weather', { ownerId: d.ownerId ? Number(d.ownerId) : undefined });
+    if (d.kind === 'INVITATION') return nav.navigate('JoinTeam', {});
+    if (d.kind === 'TEAM_JOINED') return nav.navigate('Team');
     if (d.reportId) return nav.navigate('AiReport', { reportId: Number(d.reportId) });
     if (d.medicationId && n.animalId) return nav.navigate('MedicationDetail', { animalId: n.animalId, medicationId: Number(d.medicationId) });
     if (d.screen === 'Reminders') return nav.navigate('Reminders');
@@ -57,7 +68,7 @@ export function AlertsScreen() {
   return (
     <Screen refreshing={q.isRefetching} onRefresh={q.refetch}>
       <TopBar
-        left={<IconButton icon="notifications" variant="dark" />}
+        left={<IconButton icon="chevron-back" variant="dark" onPress={() => nav.goBack()} accessibilityLabel="Back" />}
         right={
           <>
             <IconButton icon="calendar-outline" onPress={() => nav.navigate('Reminders')} accessibilityLabel="Reminders" />
@@ -168,8 +179,36 @@ export function RemindersScreen() {
   );
 }
 
+function MenuRow({ icon, label, hint, tone, onPress, right, index }: { icon: IonName; label: string; hint?: string; tone: Tone; onPress: () => void; right?: React.ReactNode; index: number }) {
+  return (
+    <FadeIn index={index}>
+      <PressableScale onPress={onPress} scaleTo={0.98} style={[styles.rowCenter, { backgroundColor: colors.card, borderRadius: 22, padding: spacing.md, marginBottom: spacing.sm, borderWidth: 1, borderColor: colors.border }]}>
+        <View style={[styles.iconCircle, { backgroundColor: toneStrong[tone] }]}><Icon name={icon} size={18} /></View>
+        <View style={{ flex: 1, marginLeft: spacing.md }}>
+          <Text style={type.body}>{label}</Text>
+          {hint ? <Text style={type.tiny}>{hint}</Text> : null}
+        </View>
+        {right}
+        <Icon name="chevron-forward" size={16} color={colors.muted} />
+      </PressableScale>
+    </FadeIn>
+  );
+}
+
+const FALLBACK_LANGUAGES: Language[] = [
+  { code: 'en', name: 'English', native: 'English', rtl: false },
+  { code: 'ur', name: 'Urdu', native: 'اردو', rtl: true },
+  { code: 'hi', name: 'Hindi', native: 'हिन्दी', rtl: false },
+  { code: 'pa', name: 'Punjabi', native: 'ਪੰਜਾਬੀ / پنجابی', rtl: false },
+  { code: 'ar', name: 'Arabic', native: 'العربية', rtl: true },
+];
+
 export function ProfileScreen() {
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, signOut, setUser } = useAuth();
+  const team = useQuery({ queryKey: ['team'], queryFn: teamApi.overview });
+  const experts = useQuery({ queryKey: ['experts'], queryFn: aiApi.experts, staleTime: 5 * 60_000 });
+  const langs = experts.data?.languages?.length ? experts.data.languages : FALLBACK_LANGUAGES;
   const [name, setName] = useState(user?.name || '');
   const [farmName, setFarmName] = useState(user?.farmName || '');
   const [phone, setPhone] = useState(user?.phone || '');
@@ -212,14 +251,76 @@ export function ProfileScreen() {
         </Card>
       </FadeIn>
 
+      <VerifyEmailBanner onPress={() => nav.navigate('VerifyEmail')} />
+
+      <Section title="Team & account">
+        <MenuRow
+          index={0}
+          icon="people-outline"
+          tone="lavender"
+          label="Team & sharing"
+          hint={team.data ? `${team.data.members.length} member(s) · ${team.data.invitations.length} pending invite(s)` : 'Invite people and set permissions'}
+          onPress={() => nav.navigate('Team')}
+        />
+        <MenuRow
+          index={1}
+          icon="key-outline"
+          tone="lime"
+          label="Join a farm"
+          hint={team.data?.farms.length ? `Member of ${team.data.farms.length} farm(s)` : 'Use an invite code'}
+          onPress={() => nav.navigate('JoinTeam', {})}
+        />
+        <MenuRow
+          index={2}
+          icon="mail-outline"
+          tone="peach"
+          label="Email alerts"
+          hint={!user?.emailVerified ? 'Verify your email to turn on' : user?.emailAlerts ? 'On' : 'Off'}
+          onPress={() => nav.navigate('EmailAlerts')}
+        />
+        <MenuRow
+          index={3}
+          icon="partly-sunny-outline"
+          tone="sky"
+          label="Farm location & weather"
+          hint={user?.farmLocation || 'Set it for heat & cold advice'}
+          onPress={() => nav.navigate(user?.farmLocation ? 'Weather' : 'FarmLocation')}
+        />
+        {user?.role === 'ADMIN' ? (
+          <MenuRow index={4} icon="shield-outline" tone="sky" label="User management" hint="Admin: accounts, roles, access" onPress={() => nav.navigate('AdminUsers')} />
+        ) : null}
+      </Section>
+
       <Section title="AI provider">
         <ProviderSwitch />
+      </Section>
+
+      <Section title="Assistant language">
+        <Text style={[type.small, { marginBottom: spacing.sm }]}>
+          AI answers, briefs and the voice assistant use this language. Speak to it in the same language.
+        </Text>
+        <Chips
+          options={langs.map((l) => l.code)}
+          labels={Object.fromEntries(langs.map((l) => [l.code, l.code === 'en' ? 'English' : `${l.native} · ${l.name}`]))}
+          value={user?.language || 'en'}
+          onChange={(code) => authApi.updateMe({ language: code }).then(setUser).catch((e) => Alert.alert('Error', errorMessage(e)))}
+        />
+        {experts.data && !experts.data.voice ? (
+          <Text style={type.tiny}>Voice questions need an OpenAI key on the server; typed chat works in every language.</Text>
+        ) : null}
       </Section>
 
       <Section title="Profile">
         <Field label="Name" value={name} onChangeText={setName} />
         <Field label="Farm name" value={farmName} onChangeText={setFarmName} />
         <Field label="Phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
+        <Chips
+          label="Currency for farm costs"
+          options={[...new Set([...CURRENCIES, user?.currency || 'USD'])]}
+          labels={Object.fromEntries([...CURRENCIES, user?.currency || 'USD'].map((c) => [c, c]))}
+          value={user?.currency || 'USD'}
+          onChange={(c) => authApi.updateMe({ currency: c }).then(setUser).catch((e) => Alert.alert('Error', errorMessage(e)))}
+        />
         <Button title="Save profile" onPress={() => save.mutate()} loading={save.isPending} />
       </Section>
 
@@ -242,10 +343,36 @@ export function ProfileScreen() {
         </Card>
       </Section>
 
+      <Section title="Push notifications">
+        <Card tone="sky">
+          <Text style={[type.body, { marginBottom: spacing.md }]}>
+            {isPushConfigured()
+              ? 'Alerts (doses, health, weather, low stock) arrive on this phone even when the app is closed.'
+              : 'Push is not set up in this build yet (Firebase config file missing). In-app alerts and email still work.'}
+          </Text>
+          <Button
+            variant="outline"
+            icon="notifications-outline"
+            title="Send test notification"
+            disabled={!isPushConfigured()}
+            onPress={async () => {
+              try {
+                await registerPush();
+                const r = await authApi.testPush();
+                Alert.alert('Sent', `Delivered to ${r.delivered} of ${r.devices} phone(s). It can take a few seconds.`);
+              } catch (e) {
+                Alert.alert('Push test', errorMessage(e));
+              }
+            }}
+          />
+        </Card>
+      </Section>
+
       <Section title="Security">
-        <Field label="Current password" value={pw.current} onChangeText={(v) => setPw((p) => ({ ...p, current: v }))} secureTextEntry />
-        <Field label="New password" value={pw.next} onChangeText={(v) => setPw((p) => ({ ...p, next: v }))} secureTextEntry />
-        <Button variant="outline" icon="lock-closed-outline" title="Change password" onPress={() => changePw.mutate()} loading={changePw.isPending} disabled={!pw.current || !pw.next} />
+        <PasswordField label="Current password" value={pw.current} onChangeText={(v) => setPw((p) => ({ ...p, current: v }))} autoComplete="current-password" />
+        <PasswordField label="New password" value={pw.next} onChangeText={(v) => setPw((p) => ({ ...p, next: v }))} autoComplete="new-password" />
+        <PasswordStrength password={pw.next} email={user?.email} />
+        <Button variant="outline" icon="lock-closed-outline" title="Change password" onPress={() => changePw.mutate()} loading={changePw.isPending} disabled={!pw.current || !!validatePassword(pw.next, user?.email)} />
       </Section>
 
       <Button

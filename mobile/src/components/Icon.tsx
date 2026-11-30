@@ -55,4 +55,5 @@ export const EXPERT_ICON: Record<string, MdiName> = {
   GYNECOLOGIST: 'gender-female',
   NUTRITIONIST: 'barley',
   GROWTH_ANALYST: 'chart-line',
+  CARETAKER: 'robot-happy-outline',
 };

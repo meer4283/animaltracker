@@ -1,10 +1,29 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { ExpertKey, ReportType } from '../api/types';
+import type { Expense, ExpertKey, InventoryItem, ReportType } from '../api/types';
 
 export type RootStackParamList = {
   Onboarding: undefined;
   Login: undefined;
   Register: undefined;
+  ForgotPassword: { email?: string } | undefined;
+  ResetCode: { email: string; retryAfter?: number };
+  NewPassword: { resetToken: string; email: string };
+  VerifyEmail: undefined;
+  EmailAlerts: undefined;
+  Team: undefined;
+  InviteMember: undefined;
+  MemberDetail: { memberId: number };
+  JoinTeam: { code?: string };
+  AdminUsers: undefined;
+  Weather: { ownerId?: number } | undefined;
+  Alerts: undefined;
+  InventoryItem: { itemId: number };
+  ItemForm: { ownerId?: number; item?: InventoryItem } | undefined;
+  UseItem: { ownerId?: number; itemId?: number; animalId?: number } | undefined;
+  AddStock: { itemId: number };
+  AdjustStock: { itemId: number };
+  ExpenseForm: { ownerId?: number; expenseId?: number; expense?: Expense; animalId?: number } | undefined;
+  FarmLocation: undefined;
   Tabs: undefined;
   AnimalDetail: { animalId: number; tab?: AnimalTab };
   AnimalForm: { animalId?: number };
@@ -14,18 +33,18 @@ export type RootStackParamList = {
   MedicationDetail: { animalId: number; medicationId: number };
   AddReproduction: { animalId: number };
   AddNote: { animalId: number };
-  Chat: { conversationId?: number; expert: ExpertKey; animalId?: number | null };
+  Chat: { conversationId?: number; expert: ExpertKey; animalId?: number | null; initialMessage?: string; title?: string; /** Start recording a voice question on open. */ voice?: boolean };
   AiReport: { reportId?: number; animalId?: number; type?: ReportType; photoId?: number };
   Reminders: undefined;
 };
 
-export type AnimalTab = 'Overview' | 'Timeline' | 'Weight' | 'Health' | 'Medicine' | 'Breeding' | 'Photos';
+export type AnimalTab = 'Overview' | 'Assistant' | 'Timeline' | 'Weight' | 'Health' | 'Medicine' | 'Breeding' | 'Photos';
 
 export type TabParamList = {
   Dashboard: undefined;
   Animals: undefined;
   Assistant: undefined;
-  Alerts: undefined;
+  Farm: undefined;
   Profile: undefined;
 };
 

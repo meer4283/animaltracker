@@ -1,15 +1,16 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
-import { alertsApi } from '../api/endpoints';
 import { Loading } from '../components/UI';
 import { ProviderProvider } from '../components/ProviderSwitch';
 import { colors } from '../theme';
 import type { RootStackParamList, TabParamList } from './types';
 import TabBar from './TabBar';
+import { navigationRef } from './navigationRef';
+import { listenForPushes, registerPush } from '../services/push';
 import { LoginScreen, OnboardingScreen, RegisterScreen } from '../screens/AuthScreens';
 import DashboardScreen from '../screens/DashboardScreen';
 import AnimalsScreen from '../screens/AnimalsScreen';
@@ -20,43 +21,70 @@ import {
 } from '../screens/FormScreens';
 import { AiReportScreen, AssistantScreen, ChatScreen } from '../screens/AiScreens';
 import { AlertsScreen, ProfileScreen, RemindersScreen } from '../screens/AlertsScreens';
+import {
+  EmailAlertsScreen, ForgotPasswordScreen, NewPasswordScreen, ResetCodeScreen, VerifyEmailScreen,
+} from '../screens/AccountScreens';
+import { FarmLocationScreen, WeatherScreen } from '../screens/WeatherScreens';
+import { AddStockScreen, AdjustStockScreen, ExpenseFormScreen, FarmScreen, InventoryItemScreen, ItemFormScreen, UseItemScreen } from '../screens/FarmScreens';
+import { AdminUsersScreen, InviteMemberScreen, JoinTeamScreen, MemberDetailScreen, TeamScreen } from '../screens/TeamScreens';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<TabParamList>();
 
 function Tabs() {
-  const unread = useQuery({
-    queryKey: ['notifications', 'badge'],
-    queryFn: () => alertsApi.notifications(1),
-    refetchInterval: 60_000,
-    select: (d) => d.unread,
-  });
   return (
     <Tab.Navigator tabBar={(props) => <TabBar {...props} />} screenOptions={{ headerShown: false, animation: 'shift' }}>
       <Tab.Screen name="Dashboard" component={DashboardScreen} />
       <Tab.Screen name="Animals" component={AnimalsScreen} />
       <Tab.Screen name="Assistant" component={AssistantScreen} />
-      <Tab.Screen name="Alerts" component={AlertsScreen} options={{ tabBarBadge: unread.data ? unread.data : undefined }} />
+      <Tab.Screen name="Farm" component={FarmScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );
+}
+
+/** Registers this phone for pushes and opens the right screen when one is tapped. */
+function PushBridge({ ready }: { ready: boolean }) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!user) return;
+    registerPush().catch(() => {});
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ready) return;
+    return listenForPushes(
+      (t) => {
+        if (!navigationRef.isReady()) return;
+        if (t.animalId) navigationRef.navigate('AnimalDetail', { animalId: t.animalId });
+        else navigationRef.navigate('Alerts');
+      },
+      () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+    );
+  }, [ready, qc]);
+  return null;
 }
 
 const navTheme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.ink } };
 
 export default function RootNavigator() {
   const { user, booting } = useAuth();
+  const [navReady, setNavReady] = useState(false);
   if (booting) return <Loading />;
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer theme={navTheme} ref={navigationRef} onReady={() => setNavReady(true)}>
       {!user ? (
         <Stack.Navigator screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>
           <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ animation: 'fade' }} />
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Register" component={RegisterScreen} />
+          <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+          <Stack.Screen name="ResetCode" component={ResetCodeScreen} />
+          <Stack.Screen name="NewPassword" component={NewPasswordScreen} options={{ gestureEnabled: false }} />
         </Stack.Navigator>
       ) : (
         <ProviderProvider>
+          <PushBridge ready={navReady} />
           <Stack.Navigator screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ animation: 'fade' }} />
             <Stack.Screen name="AnimalDetail" component={AnimalDetailScreen} />
@@ -70,6 +98,22 @@ export default function RootNavigator() {
             <Stack.Screen name="Chat" component={ChatScreen} />
             <Stack.Screen name="AiReport" component={AiReportScreen} />
             <Stack.Screen name="Reminders" component={RemindersScreen} />
+            <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="EmailAlerts" component={EmailAlertsScreen} />
+            <Stack.Screen name="Team" component={TeamScreen} />
+            <Stack.Screen name="InviteMember" component={InviteMemberScreen} />
+            <Stack.Screen name="MemberDetail" component={MemberDetailScreen} />
+            <Stack.Screen name="JoinTeam" component={JoinTeamScreen} />
+            <Stack.Screen name="AdminUsers" component={AdminUsersScreen} />
+            <Stack.Screen name="Weather" component={WeatherScreen} />
+            <Stack.Screen name="FarmLocation" component={FarmLocationScreen} />
+            <Stack.Screen name="Alerts" component={AlertsScreen} />
+            <Stack.Screen name="InventoryItem" component={InventoryItemScreen} />
+            <Stack.Screen name="ItemForm" component={ItemFormScreen} />
+            <Stack.Screen name="UseItem" component={UseItemScreen} />
+            <Stack.Screen name="AddStock" component={AddStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="AdjustStock" component={AdjustStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="ExpenseForm" component={ExpenseFormScreen} />
           </Stack.Navigator>
         </ProviderProvider>
       )}

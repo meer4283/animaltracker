@@ -4,14 +4,18 @@ import { setSessionExpiredHandler, tokenStore } from '../api/client';
 import { authApi } from '../api/endpoints';
 import { loadApiUrl } from '../config';
 import type { AuthResponse, User } from '../api/types';
+import { unregisterPush } from '../services/push';
 
 type AuthState = {
   user: User | null;
   booting: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (body: Record<string, unknown>) => Promise<void>;
+  signUp: (body: Record<string, unknown>) => Promise<AuthResponse>;
   signOut: () => Promise<void>;
   setUser: (u: User) => void;
+  /** Store tokens from a response that already signed the user in (e.g. password reset). */
+  acceptSession: (res: AuthResponse) => Promise<void>;
+  refreshUser: () => Promise<User | null>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -52,9 +56,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       booting,
       setUser,
       signIn: async (email, password) => accept(await authApi.login(email, password)),
-      signUp: async (body) => accept(await authApi.register(body)),
+      signUp: async (body) => {
+        const res = await authApi.register(body);
+        await accept(res);
+        return res;
+      },
+      acceptSession: accept,
+      refreshUser: async () => {
+        try {
+          const u = await authApi.me();
+          setUser(u);
+          return u;
+        } catch {
+          return null;
+        }
+      },
       signOut: async () => {
         const tokens = await tokenStore.load();
+        // Stop pushes to this phone while the session can still call the API.
+        await unregisterPush().catch(() => {});
         if (tokens) await authApi.logout(tokens.refreshToken).catch(() => {});
         await tokenStore.clear();
         clearSession();

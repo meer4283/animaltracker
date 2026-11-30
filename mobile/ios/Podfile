@@ -8,11 +8,9 @@ require Pod::Executable.execute_command('node', ['-p',
 platform :ios, min_ios_version_supported
 prepare_react_native_project!
 
-linkage = ENV['USE_FRAMEWORKS']
-if linkage != nil
-  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
-  use_frameworks! :linkage => linkage.to_sym
-end
+# React Native Firebase v27 gets the Firebase SDK through Swift Package Manager,
+# which needs dynamically linked frameworks for every pod.
+use_frameworks! :linkage => :dynamic
 
 target 'AnimalTracker' do
   config = use_native_modules!
@@ -30,5 +28,15 @@ target 'AnimalTracker' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # Dynamic frameworks link each pod on its own, so pods must name every Apple
+    # framework they use. react-native-image-picker's podspec forgets these two.
+    installer.pods_project.targets.each do |target|
+      next unless target.name == 'react-native-image-picker'
+      target.build_configurations.each do |config|
+        flags = Array(config.build_settings['OTHER_LDFLAGS'] || '$(inherited)')
+        config.build_settings['OTHER_LDFLAGS'] = flags + ['-framework', 'UniformTypeIdentifiers', '-framework', 'MobileCoreServices']
+      end
+    end
   end
 end

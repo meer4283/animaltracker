@@ -15,6 +15,8 @@ import {
 import StackedBarChart from '../components/StackedBarChart';
 import { MIcon, SPECIES_ICON } from '../components/Icon';
 import { syncDoseAlerts } from '../services/localAlerts';
+import { VerifyEmailBanner } from './AccountScreens';
+import { WeatherCard } from './WeatherScreens';
 import { colors, spacing, type } from '../theme';
 import { fmtDate, fmtDateTime, relative, titleCase } from '../utils/format';
 import type { RootStackParamList } from '../navigation/types';
@@ -94,7 +96,7 @@ export default function DashboardScreen() {
         left={<IconButton icon="menu" variant="dark" onPress={() => nav.navigate('Tabs', { screen: 'Profile' } as never)} accessibilityLabel="Menu" />}
         right={
           <>
-            <IconButton icon="notifications-outline" badge={d.unreadNotifications} onPress={() => nav.navigate('Tabs', { screen: 'Alerts' } as never)} />
+            <IconButton icon="notifications-outline" badge={d.unreadNotifications} onPress={() => nav.navigate('Alerts')} />
             <Button small variant="secondary" title="New animal" icon="add" onPress={() => nav.navigate('AnimalForm', {})} style={{ height: 48, backgroundColor: colors.blush }} />
           </>
         }
@@ -103,7 +105,12 @@ export default function DashboardScreen() {
         <RichTitle text={`Good **${greeting()}**,\n${user?.name.split(' ')[0]} at **${user?.farmName || 'the farm'}**`} size={32} />
       </FadeIn>
 
-      <FadeIn index={1} style={{ marginTop: spacing.xl, marginBottom: spacing.lg }}>
+      <View style={{ marginTop: spacing.xl }}>
+        <VerifyEmailBanner onPress={() => nav.navigate('VerifyEmail')} />
+        <WeatherCard index={1} />
+      </View>
+
+      <FadeIn index={1} style={{ marginBottom: spacing.lg }}>
         <SegmentTabs
           options={['TODAY', 'HERD', 'BREEDING'] as const}
           value={view}

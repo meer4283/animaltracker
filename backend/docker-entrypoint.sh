@@ -19,22 +19,22 @@ fi
 
 if [ "$RUN_SEED" = "true" ]; then
   echo "[entrypoint] Seeding demo data..."
-  node_modules/.bin/sequelize-cli db:seed:all || echo "[entrypoint] Seed skipped (already seeded?)"
+  node --import tsx node_modules/sequelize-cli/lib/sequelize db:seed:all || echo "[entrypoint] Seed skipped (already seeded?)"
 fi
 
 case "$PROCESS_TYPE" in
   api)
-    exec node src/server.js
+    exec node dist/server.js
     ;;
   worker)
-    exec node src/worker.js
+    exec node dist/worker.js
     ;;
   all)
     # API + background worker in one container. If either exits, stop the
     # container so Dokploy restarts it.
-    node src/worker.js &
+    node dist/worker.js &
     WORKER=$!
-    node src/server.js &
+    node dist/server.js &
     API=$!
     STOPPING=0
     trap 'STOPPING=1; kill -TERM $API $WORKER 2>/dev/null' TERM INT

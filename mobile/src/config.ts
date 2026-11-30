@@ -9,7 +9,7 @@ import * as Keychain from 'react-native-keychain';
  *   (HTTPS), or change it at runtime from the "Server" setting on the login screen.
  */
 const DEV_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000';
-export const RELEASE_API_URL = 'http://192.168.100.191:4000';
+export const RELEASE_API_URL = 'https://tracker-api.sarkaar.us';
 export const DEFAULT_API_URL = __DEV__ ? DEV_HOST : RELEASE_API_URL;
 
 const SERVICE = 'animal-tracker-server';
@@ -39,6 +39,18 @@ export async function setApiUrl(url: string | null) {
   current = normalizeApiUrl(url);
   await Keychain.setGenericPassword('server', current, { service: SERVICE });
   return current;
+}
+
+/**
+ * Uploaded files come back as absolute URLs built from the server's
+ * PUBLIC_BASE_URL. If that address changes (new LAN IP, new domain) old URLs
+ * break, so point anything under /uploads/ at the server the app uses now.
+ */
+export function mediaUri(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const i = url.indexOf('/uploads/');
+  if (i < 0 || url.startsWith('file:') || url.startsWith('content:')) return url;
+  return `${current}${url.slice(i)}`;
 }
 
 // Kept for older imports; prefer getApiUrl() so runtime changes apply.

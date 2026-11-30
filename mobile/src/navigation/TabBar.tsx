@@ -11,10 +11,10 @@ const ICONS: Record<string, [IonName, IonName]> = {
   Dashboard: ['home', 'home-outline'],
   Animals: ['paw', 'paw-outline'],
   Assistant: ['sparkles', 'sparkles-outline'],
-  Alerts: ['notifications', 'notifications-outline'],
+  Farm: ['wallet', 'wallet-outline'],
   Profile: ['person', 'person-outline'],
 };
-const LABELS: Record<string, string> = { Dashboard: 'Home', Animals: 'Animals', Assistant: 'AI Vet', Alerts: 'Alerts', Profile: 'Profile' };
+const LABELS: Record<string, string> = { Dashboard: 'Home', Animals: 'Animals', Assistant: 'AI Vet', Farm: 'Farm', Profile: 'Profile' };
 
 /**
  * Floating black pill tab bar. A white "lens" slides under the active tab and

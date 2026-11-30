@@ -39,6 +39,14 @@ function AnimalCard({ a, index, onPress }: { a: Animal; index: number; onPress: 
           <View style={[styles.rowCenter, { gap: 6, marginTop: spacing.sm, flexWrap: 'wrap' }]}>
             {a._count?.medications ? <Badge text={`${a._count.medications} on medicine`} color={colors.warning} /> : null}
             {a.status !== 'ACTIVE' ? <Badge text={titleCase(a.status)} color={colors.muted} /> : null}
+            {a.shared && a.access ? (
+              <View style={[styles.rowCenter, { backgroundColor: colors.white, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }]}>
+                <Icon name={a.access.permissions.includes('edit') ? 'people-outline' : 'eye-outline'} size={11} />
+                <Text style={[type.tiny, { marginLeft: 4, color: colors.ink, fontWeight: '700' }]} numberOfLines={1}>
+                  {a.owner?.farmName || a.owner?.name} · {titleCase(a.access.role)}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
       </View>

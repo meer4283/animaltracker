@@ -3,7 +3,8 @@ import { Alert, Dimensions, Image, Text, View } from 'react-native';
 import Animated, { FadeOutLeft, LinearTransition, ZoomIn } from 'react-native-reanimated';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { launchCamera, launchImageLibrary, ImagePickerResponse } from 'react-native-image-picker';
+import { MediaViewer, fmtDuration, pickMedia, type PickKind } from '../components/Media';
+import { mediaUri } from '../config';
 import { animalsApi, healthApi, medsApi, photosApi, reproductionApi, weightsApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
 import type { Animal, AnimalDetail, Photo } from '../api/types';
@@ -16,6 +17,8 @@ import { ACTIVITY_ICON, Icon, MIcon } from '../components/Icon';
 import { colors, riskColor, spacing, toneAt, type } from '../theme';
 import { fmtAge, fmtDate, fmtDateTime, fmtKg, fmtMoney, monthLabel, relative, titleCase } from '../utils/format';
 import { confirmDelete } from '../utils/confirm';
+import { useAnimalAccess } from '../components/Access';
+import { AnimalCostsCard } from './FarmScreens';
 import type { RootStackParamList } from '../navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
@@ -47,15 +50,16 @@ export function OverviewTab({ detail, navigation }: { detail: AnimalDetail; navi
   const { animal: a, stats } = detail;
   const g = stats.growth;
   const female = a.gender !== 'MALE';
+  const canEdit = a.access ? a.access.permissions.includes('edit') : true;
   return (
     <View>
-      <View style={[styles.rowBetween, { marginBottom: spacing.lg }]}>
+      {canEdit ? <View style={[styles.rowBetween, { marginBottom: spacing.lg }]}>
         <QuickAction index={0} icon="scale-bathroom" label="Weight" onPress={() => navigation.navigate('AddWeight', { animalId: a.id })} />
         <QuickAction index={1} icon="stethoscope" label="Health" onPress={() => navigation.navigate('AddHealth', { animalId: a.id })} />
         <QuickAction index={2} icon="pill" label="Medicine" onPress={() => navigation.navigate('AddMedication', { animalId: a.id })} />
         {female ? <QuickAction index={3} icon="gender-female" label="Breeding" onPress={() => navigation.navigate('AddReproduction', { animalId: a.id })} /> : null}
         <QuickAction index={4} icon="note-text-outline" label="Note" onPress={() => navigation.navigate('AddNote', { animalId: a.id })} />
-      </View>
+      </View> : null}
 
       <MetricCard
         index={1}
@@ -96,6 +100,8 @@ export function OverviewTab({ detail, navigation }: { detail: AnimalDetail; navi
           )}
         </View>
       </Section>
+
+      <AnimalCostsCard animalId={a.id} canEdit={canEdit} navigation={navigation} />
 
       <Section title="Details">
         <Card index={0}>
@@ -143,10 +149,11 @@ export function TimelineTab({ animalId, navigation }: { animalId: number; naviga
   });
   const items = q.data?.pages.flatMap((p) => p.items) || [];
   let lastMonth = '';
+  const { can } = useAnimalAccess(animalId);
   return (
     <View>
       <Chips options={TIMELINE_FILTERS} value={filter} onChange={setFilter} />
-      <Button small variant="outline" icon="add" title="Note or feeding" onPress={() => navigation.navigate('AddNote', { animalId })} style={{ alignSelf: 'flex-start', marginBottom: spacing.lg }} />
+      {can('edit') && <Button small variant="outline" icon="add" title="Note or feeding" onPress={() => navigation.navigate('AddNote', { animalId })} style={{ alignSelf: 'flex-start', marginBottom: spacing.lg }} />}
       {q.isLoading ? <Loading /> : null}
       {!q.isLoading && !items.length ? <Empty icon="time-outline" text="Nothing on the timeline yet." /> : null}
       {items.map((a, i) => {
@@ -168,7 +175,7 @@ export function TimelineTab({ animalId, navigation }: { animalId: number; naviga
                 <Text style={type.tiny}>{fmtDateTime(a.occurredAt)}{a.user ? ` · ${a.user.name}` : ''}</Text>
                 <Text style={[type.h3, { marginTop: 2 }]}>{a.title}</Text>
                 {a.description ? <Text style={[type.small, { marginTop: 4, color: colors.text }]}>{a.description}</Text> : null}
-                {photoUrl ? <Image source={{ uri: photoUrl }} style={{ height: 170, borderRadius: 18, marginTop: spacing.md }} /> : null}
+                {photoUrl ? <Image source={{ uri: mediaUri(photoUrl) }} style={{ height: 170, borderRadius: 18, marginTop: spacing.md }} /> : null}
               </Card>
             </View>
           </FadeIn>
@@ -193,9 +200,10 @@ export function WeightTab({ animal, navigation }: { animal: Animal; navigation: 
   const lo = weights.length ? Math.max(0, Math.floor((Math.min(...weights) * 0.85) / 10) * 10) : 0;
   const hi = weights.length ? Math.ceil((Math.max(...weights) * 1.05) / 10) * 10 : 10;
 
+  const canEdit = animal.access ? animal.access.permissions.includes('edit') : true;
   return (
     <View>
-      <Button title="Record weight" icon="add" onPress={() => navigation.navigate('AddWeight', { animalId: animal.id })} />
+      {canEdit ? <Button title="Record weight" icon="add" onPress={() => navigation.navigate('AddWeight', { animalId: animal.id })} /> : null}
       {s ? (
         <FadeIn index={1}>
           <View style={[styles.row, { marginTop: spacing.lg }]}>
@@ -259,9 +267,11 @@ export function WeightTab({ animal, navigation }: { animal: Animal; navigation: 
                   <Text style={type.h3}>{fmtKg(w.weightKg)}</Text>
                   <Text style={type.tiny}>{fmtDate(w.recordedAt)} · {titleCase(w.method)}{w.bodyConditionScore ? ` · BCS ${w.bodyConditionScore}` : ''}</Text>
                 </View>
-                <PressableScale onPress={() => confirmDelete('this weight', () => del.mutate(w.id))}>
-                  <Icon name="trash-outline" size={18} color={colors.muted} />
-                </PressableScale>
+                {canEdit ? (
+                  <PressableScale onPress={() => confirmDelete('this weight', () => del.mutate(w.id))}>
+                    <Icon name="trash-outline" size={18} color={colors.muted} />
+                  </PressableScale>
+                ) : null}
               </View>
             </Card>
           </Animated.View>
@@ -276,10 +286,11 @@ export function HealthTab({ animalId, navigation }: { animalId: number; navigati
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['health', animalId], queryFn: () => healthApi.list(animalId) });
   const del = useMutation({ mutationFn: (id: number) => healthApi.remove(animalId, id), onSuccess: () => qc.invalidateQueries() });
+  const { can } = useAnimalAccess(animalId);
   return (
     <View>
       <View style={styles.row}>
-        <Button title="Add record" icon="add" onPress={() => navigation.navigate('AddHealth', { animalId })} style={{ flex: 1 }} />
+        {can('edit') ? <Button title="Add record" icon="add" onPress={() => navigation.navigate('AddHealth', { animalId })} style={{ flex: 1 }} /> : null}
         <Button title="Ask expert" icon="sparkles-outline" variant="outline" onPress={() => navigation.navigate('Chat', { expert: 'MEDICAL', animalId })} />
       </View>
       {q.isLoading ? <Loading /> : null}
@@ -303,9 +314,11 @@ export function HealthTab({ animalId, navigation }: { animalId: number; navigati
               {h.cost != null ? <Badge text={`Cost ${h.cost}`} light /> : null}
               {h.nextDueDate ? <Badge text={`Next ${fmtDate(h.nextDueDate)}`} color={colors.warning} light /> : null}
             </View>
-            <PressableScale onPress={() => confirmDelete('this record', () => del.mutate(h.id))} style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}>
-              <Icon name="trash-outline" size={18} color={colors.muted} />
-            </PressableScale>
+            {can('edit') ? (
+              <PressableScale onPress={() => confirmDelete('this record', () => del.mutate(h.id))} style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}>
+                <Icon name="trash-outline" size={18} color={colors.muted} />
+              </PressableScale>
+            ) : null}
           </Card>
         ))}
       </View>
@@ -316,9 +329,10 @@ export function HealthTab({ animalId, navigation }: { animalId: number; navigati
 // ---------------------------------------------------------------- Medicine
 export function MedicineTab({ animalId, navigation }: { animalId: number; navigation: Nav }) {
   const q = useQuery({ queryKey: ['meds', animalId], queryFn: () => medsApi.list(animalId) });
+  const { can } = useAnimalAccess(animalId);
   return (
     <View>
-      <Button title="Start medicine course" icon="add" onPress={() => navigation.navigate('AddMedication', { animalId })} />
+      {can('edit') ? <Button title="Start medicine course" icon="add" onPress={() => navigation.navigate('AddMedication', { animalId })} /> : null}
       {q.isLoading ? <Loading /> : null}
       {q.data && !q.data.length ? <Empty icon="medkit-outline" text="No medicines recorded." /> : null}
       <View style={{ marginTop: spacing.lg }}>
@@ -364,6 +378,7 @@ export function BreedingTab({ animal, navigation }: { animal: Animal; navigation
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['repro', animal.id], queryFn: () => reproductionApi.list(animal.id) });
   const del = useMutation({ mutationFn: (id: number) => reproductionApi.remove(animal.id, id), onSuccess: () => qc.invalidateQueries() });
+  const canEdit = animal.access ? animal.access.permissions.includes('edit') : true;
   if (q.isLoading) return <Loading />;
   const s = q.data?.summary;
   const gestationDone = s?.gestationDays && s.daysToDue != null ? Math.max(0, s.gestationDays - s.daysToDue) : 0;
@@ -395,7 +410,7 @@ export function BreedingTab({ animal, navigation }: { animal: Animal; navigation
         </Card>
       ) : null}
       <View style={styles.row}>
-        <Button title="Record event" icon="add" onPress={() => navigation.navigate('AddReproduction', { animalId: animal.id })} style={{ flex: 1 }} />
+        {canEdit ? <Button title="Record event" icon="add" onPress={() => navigation.navigate('AddReproduction', { animalId: animal.id })} style={{ flex: 1 }} /> : null}
         <Button title="Gynecologist" icon="sparkles-outline" variant="outline" onPress={() => navigation.navigate('Chat', { expert: 'GYNECOLOGIST', animalId: animal.id })} />
       </View>
       <View style={{ marginTop: spacing.lg }}>
@@ -410,9 +425,11 @@ export function BreedingTab({ animal, navigation }: { animal: Animal; navigation
             {r.offspringCount != null ? <Text style={type.body}>Offspring: {r.offspringCount}</Text> : null}
             {r.complications ? <Text style={[type.body, { color: colors.danger }]}>Complications: {r.complications}</Text> : null}
             {r.notes ? <Text style={type.small}>{r.notes}</Text> : null}
-            <PressableScale onPress={() => confirmDelete('this event', () => del.mutate(r.id))} style={{ alignSelf: 'flex-end' }}>
-              <Icon name="trash-outline" size={18} color={colors.muted} />
-            </PressableScale>
+            {canEdit ? (
+              <PressableScale onPress={() => confirmDelete('this event', () => del.mutate(r.id))} style={{ alignSelf: 'flex-end' }}>
+                <Icon name="trash-outline" size={18} color={colors.muted} />
+              </PressableScale>
+            ) : null}
           </Card>
         ))}
       </View>
@@ -427,30 +444,39 @@ const SIZE = (Dimensions.get('window').width - 40 - GAP * 2) / 3;
 export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: Nav }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['photos', animal.id], queryFn: () => photosApi.list(animal.id) });
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<null | 'photo' | 'video'>(null);
+  const [open, setOpen] = useState<Photo | null>(null);
 
-  const handlePick = async (res: ImagePickerResponse) => {
-    const asset = res.assets?.[0];
-    if (res.didCancel || !asset?.uri) return;
-    setUploading(true);
+  const add = async (source: 'camera' | 'library', kind: PickKind) => {
+    const picked = await pickMedia(source, kind);
+    if (!picked) return;
+    setUploading(picked.isVideo ? 'video' : 'photo');
     try {
-      await photosApi.upload(animal.id, { uri: asset.uri, type: asset.type || 'image/jpeg', name: asset.fileName || `photo-${Date.now()}.jpg` });
+      await photosApi.upload(animal.id, picked.file, { durationSec: picked.durationSec });
       qc.invalidateQueries();
     } catch (e) {
       Alert.alert('Upload failed', errorMessage(e));
     } finally {
-      setUploading(false);
+      setUploading(null);
     }
   };
-  const opts = { mediaType: 'photo' as const, quality: 0.8 as const, maxWidth: 1600, maxHeight: 1600 };
 
-  const onPhoto = (p: Photo) =>
-    Alert.alert(p.caption || fmtDate(p.takenAt), p.weightKgAtTime ? `Weight at the time: ${fmtKg(p.weightKgAtTime)}` : undefined, [
-      { text: 'Set as profile photo', onPress: () => photosApi.setProfile(animal.id, p.id).then(() => qc.invalidateQueries()) },
-      { text: 'AI photo assessment', onPress: () => navigation.navigate('AiReport', { animalId: animal.id, type: 'PHOTO', photoId: p.id }) },
-      { text: 'Delete', style: 'destructive', onPress: () => confirmDelete('this photo', () => photosApi.remove(animal.id, p.id).then(() => qc.invalidateQueries())) },
-      { text: 'Close', style: 'cancel' },
-    ]);
+  const canEdit = animal.access ? animal.access.permissions.includes('edit') : true;
+  const isVid = open?.mediaType === 'VIDEO';
+  const close = () => setOpen(null);
+  const actions = open
+    ? [
+        ...(canEdit && !isVid && animal.profilePhotoUrl !== open.url
+          ? [{ label: 'Profile', icon: 'star-outline' as const, onPress: () => { const p = open; close(); photosApi.setProfile(animal.id, p.id).then(() => qc.invalidateQueries()).catch((e) => Alert.alert('Error', errorMessage(e))); } }]
+          : []),
+        ...(!isVid
+          ? [{ label: 'AI check', icon: 'sparkles-outline' as const, onPress: () => { const p = open; close(); navigation.navigate('AiReport', { animalId: animal.id, type: 'PHOTO', photoId: p.id }); } }]
+          : []),
+        ...(canEdit
+          ? [{ label: 'Delete', icon: 'trash-outline' as const, danger: true, onPress: () => { const p = open; close(); confirmDelete(isVid ? 'this video' : 'this photo', () => photosApi.remove(animal.id, p.id).then(() => qc.invalidateQueries())); } }]
+          : []),
+      ]
+    : [];
 
   const groups = new Map<string, Photo[]>();
   q.data?.forEach((p) => {
@@ -461,20 +487,37 @@ export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: 
   let n = 0;
   return (
     <View>
-      <View style={styles.row}>
-        <Button title="Camera" icon="camera-outline" style={{ flex: 1 }} loading={uploading} onPress={() => launchCamera(opts, handlePick)} />
-        <Button title="Gallery" icon="images-outline" variant="outline" style={{ flex: 1 }} disabled={uploading} onPress={() => launchImageLibrary(opts, handlePick)} />
-      </View>
+      {canEdit ? (
+        <View style={styles.row}>
+          <Button title="Photo" icon="camera-outline" style={{ flex: 1 }} loading={uploading === 'photo'} disabled={!!uploading} onPress={() => add('camera', 'photo')} />
+          <Button title="Video" icon="videocam-outline" variant="outline" style={{ flex: 1 }} loading={uploading === 'video'} disabled={!!uploading} onPress={() => add('camera', 'video')} />
+          <Button title="Gallery" icon="images-outline" variant="outline" style={{ flex: 1 }} disabled={!!uploading} onPress={() => add('library', 'mixed')} />
+        </View>
+      ) : null}
+      {uploading === 'video' ? <Text style={[type.small, { marginTop: spacing.sm, textAlign: 'center' }]}>Uploading video... this can take a minute on mobile data.</Text> : null}
       {q.isLoading ? <Loading /> : null}
-      {q.data && !q.data.length ? <Empty icon="camera-outline" text="No photos yet. Take one every month to see the change over time." /> : null}
+      {q.data && !q.data.length ? <Empty icon="camera-outline" text="No photos or videos yet. Take a photo every month to see the change over time." /> : null}
       {[...groups.entries()].map(([month, photos]) => (
         <View key={month}>
           <Text style={[type.h2, { marginTop: spacing.xl, marginBottom: spacing.md }]}>{month}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: GAP }}>
             {photos.map((p) => (
               <Animated.View key={p.id} entering={ZoomIn.delay(Math.min(n++, 12) * 50).springify()}>
-                <PressableScale onPress={() => onPhoto(p)} scaleTo={0.94}>
-                  <Image source={{ uri: p.url }} style={{ width: SIZE, height: SIZE, borderRadius: 20, backgroundColor: colors.border }} />
+                <PressableScale onPress={() => setOpen(p)} scaleTo={0.94} accessibilityLabel={p.mediaType === 'VIDEO' ? 'Play video' : 'Open photo'}>
+                  {p.mediaType === 'VIDEO' ? (
+                    <View style={{ width: SIZE, height: SIZE, borderRadius: 20, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
+                      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon name="play" size={22} color={colors.white} style={{ marginLeft: 3 }} />
+                      </View>
+                      {p.durationSec ? (
+                        <View style={{ position: 'absolute', bottom: 6, right: 6 }}>
+                          <Badge text={fmtDuration(p.durationSec)} />
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : (
+                    <Image source={{ uri: mediaUri(p.url) }} style={{ width: SIZE, height: SIZE, borderRadius: 20, backgroundColor: colors.border }} />
+                  )}
                   {p.weightKgAtTime ? (
                     <View style={{ position: 'absolute', bottom: 6, left: 6 }}>
                       <Badge text={`${Math.round(p.weightKgAtTime)} kg`} />
@@ -491,6 +534,11 @@ export function PhotosTab({ animal, navigation }: { animal: Animal; navigation: 
           </View>
         </View>
       ))}
+      <MediaViewer
+        item={open ? { url: open.url, kind: open.mediaType === 'VIDEO' ? 'video' : 'image', title: open.caption || fmtDate(open.takenAt), subtitle: open.weightKgAtTime ? `Weight at the time: ${fmtKg(open.weightKgAtTime)}` : undefined } : null}
+        onClose={close}
+        actions={actions}
+      />
     </View>
   );
 }

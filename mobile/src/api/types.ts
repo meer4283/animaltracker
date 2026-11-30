@@ -14,13 +14,101 @@ export interface User {
   role: Role;
   farmName?: string | null;
   timezone: string;
+  emailVerified: boolean;
+  emailAlerts: boolean;
+  emailAlertTypes: NotificationType[] | null;
+  weatherAlerts: boolean;
+  currency: string;
+  farmLocation: string | null;
+  farmLatitude: number | null;
+  farmLongitude: number | null;
+  /** Language the AI assistant answers / speaks in (ISO-639-1). */
+  language: LanguageCode;
   createdAt: string;
+}
+
+export type LanguageCode = 'en' | 'ur' | 'hi' | 'pa' | 'sd' | 'ps' | 'ar' | 'fa' | 'bn' | 'sw' | 'es' | 'fr';
+export interface Language {
+  code: LanguageCode;
+  name: string;
+  native: string;
+  rtl: boolean;
 }
 
 export interface AuthResponse {
   user: User;
   accessToken: string;
   refreshToken: string;
+  pendingInvitations?: number;
+}
+
+// ---------- Team / sharing ----------
+export type TeamRole = 'VIEWER' | 'EDITOR' | 'MANAGER';
+export type AccessRole = TeamRole | 'OWNER';
+export type Permission = 'view' | 'edit' | 'manage' | 'team';
+export interface Access {
+  role: AccessRole;
+  permissions: Permission[];
+}
+export interface UserCard {
+  id: number;
+  name: string;
+  email: string;
+  farmName?: string | null;
+}
+export interface TeamMember {
+  id: number;
+  role: TeamRole;
+  since: string;
+  user: UserCard;
+  permissions: Permission[];
+}
+export interface SharedFarm {
+  id: number;
+  role: TeamRole;
+  since: string;
+  owner: UserCard;
+  permissions: Permission[];
+}
+export interface Invitation {
+  id: number;
+  email: string;
+  role: TeamRole;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REVOKED' | 'EXPIRED';
+  message?: string | null;
+  expiresAt: string;
+  createdAt: string;
+  owner: UserCard | null;
+  invitedBy: UserCard | null;
+}
+export interface TeamOverview {
+  members: TeamMember[];
+  invitations: Invitation[];
+  farms: SharedFarm[];
+  roles: { role: TeamRole; permissions: Permission[] }[];
+}
+
+// ---------- Admin ----------
+export interface AdminUser {
+  id: number;
+  name: string;
+  email: string;
+  phone?: string | null;
+  role: Role;
+  farmName?: string | null;
+  isActive: boolean;
+  emailVerified: boolean;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  counts?: { animals: number; members: number; memberships: number };
+}
+export interface AdminStats {
+  users: number;
+  active: number;
+  verified: number;
+  newThisWeek: number;
+  animals: number;
+  teamMemberships: number;
 }
 
 export interface Paged<T> {
@@ -56,6 +144,10 @@ export interface Animal {
   dam?: { id: number; name: string; tagNumber?: string | null } | null;
   sire?: { id: number; name: string; tagNumber?: string | null } | null;
   _count?: { medications: number; photos: number };
+  ownerId?: number;
+  owner?: { id: number; name: string; farmName?: string | null } | null;
+  shared?: boolean;
+  access?: Access;
   createdAt: string;
 }
 
@@ -127,6 +219,8 @@ export interface Dose {
 export interface Medication {
   id: number;
   animalId: number;
+  inventoryItemId?: number | null;
+  doseAmount?: number | null;
   name: string;
   dosage: string;
   route: MedRoute;
@@ -176,9 +270,13 @@ export interface ReproductionSummary {
   gestationDays: number | null;
 }
 
+export type MediaType = 'PHOTO' | 'VIDEO';
 export interface Photo {
   id: number;
   url: string;
+  mediaType: MediaType;
+  durationSec?: number | null;
+  sizeBytes?: number | null;
   caption?: string | null;
   takenAt: string;
   weightKgAtTime?: number | null;
@@ -220,9 +318,11 @@ export interface DoseWithMed extends Dose {
   medication: { id: number; name: string; dosage: string; route?: MedRoute; animal: { id: number; name: string; profilePhotoUrl?: string | null } };
 }
 
+export type NotificationType = 'DOSE_DUE' | 'DOSE_MISSED' | 'REMINDER' | 'HEALTH_ALERT' | 'AI_REPORT_READY' | 'WEIGHT_ALERT' | 'SYSTEM' | 'WEATHER_ALERT' | 'STOCK_ALERT';
+
 export interface Notification {
   id: number;
-  type: 'DOSE_DUE' | 'DOSE_MISSED' | 'REMINDER' | 'HEALTH_ALERT' | 'AI_REPORT_READY' | 'WEIGHT_ALERT' | 'SYSTEM';
+  type: NotificationType;
   title: string;
   body: string;
   data?: Record<string, any> | null;
@@ -260,11 +360,13 @@ export interface Dashboard {
   recentActivity: Activity[];
 }
 
-export type ExpertKey = 'GENERAL_VET' | 'MEDICAL' | 'GYNECOLOGIST' | 'NUTRITIONIST' | 'GROWTH_ANALYST';
+export type ExpertKey = 'GENERAL_VET' | 'MEDICAL' | 'GYNECOLOGIST' | 'NUTRITIONIST' | 'GROWTH_ANALYST' | 'CARETAKER';
 export interface Expert {
   key: ExpertKey;
   name: string;
   description: string;
+  /** Only offered from an animal's own screen. */
+  perAnimal?: boolean;
 }
 export type AiProviderKey = 'anthropic' | 'openai';
 export interface AiProviderInfo {
@@ -278,9 +380,22 @@ export interface AiMessage {
   id: number;
   role: 'USER' | 'ASSISTANT';
   content: string;
+  /** mp3 of the answer read aloud (voice assistant). */
+  audioUrl?: string | null;
   provider?: AiProviderKey | null;
   model?: string | null;
   createdAt: string;
+}
+
+export interface VoiceReply {
+  conversationId: number;
+  expert: ExpertKey;
+  animal: { id: number; name: string } | null;
+  transcript: string;
+  reply: string;
+  audioUrl: string | null;
+  language: LanguageCode;
+  messages: AiMessage[];
 }
 export interface AiConversation {
   id: number;
@@ -320,4 +435,215 @@ export interface AiReport {
     medicationNotes: string;
     reproductionNotes: string;
   } | null;
+}
+
+// ---------- Weather ----------
+export type StressLevel = 'NONE' | 'MILD' | 'MODERATE' | 'SEVERE' | 'EMERGENCY';
+export interface WeatherDay {
+  date: string;
+  code: number;
+  condition: string;
+  icon: string;
+  tempMax: number;
+  tempMin: number;
+  feelsMax: number;
+  feelsMin: number;
+  precipMm: number | null;
+  precipProb: number | null;
+  windMax: number | null;
+  gustMax: number | null;
+  uvMax: number | null;
+  thiMax: number | null;
+  nightThiMin: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  heat: StressLevel;
+  cold: StressLevel;
+  level: StressLevel;
+  rain: boolean;
+  wind: boolean;
+  heatSpecies: { species: Species; level: StressLevel }[];
+  coldSpecies: { species: Species; level: StressLevel }[];
+}
+export interface WeatherAdvice {
+  kind: 'HEAT' | 'COLD' | 'RAIN' | 'WIND' | 'GOOD';
+  level: StressLevel;
+  title: string;
+  detail: string;
+  species: Species[];
+  tips: string[];
+}
+export interface WeatherWatch {
+  animalId: number;
+  name: string;
+  species: Species;
+  kind: 'HEAT' | 'COLD';
+  level: StressLevel;
+  reasons: string[];
+}
+export interface HerdChoice {
+  ownerId: number;
+  role: string;
+  name: string;
+  location: string | null;
+  hasLocation: boolean;
+}
+export interface HerdWeather {
+  location: { name: string; latitude: number; longitude: number; timezone: string | null } | null;
+  herdOwner: { id: number; name: string; farmName?: string | null };
+  herds: HerdChoice[];
+  canEditLocation: boolean;
+  current?: { temp: number; feelsLike: number; humidity: number; wind: number; precip: number; isDay: boolean; code: number; condition: string; icon: string; thi: number | null };
+  days?: WeatherDay[];
+  peak?: { heat: StressLevel; cold: StressLevel; level: StressLevel };
+  advice?: WeatherAdvice[];
+  watch?: WeatherWatch[];
+  species?: { species: Species; count: number }[];
+  headline?: string;
+  animalCount?: number;
+}
+export interface GeoPlace {
+  name: string;
+  region: string | null;
+  country: string | null;
+  latitude: number;
+  longitude: number;
+  label: string;
+}
+export interface WeatherPlan {
+  headline: string;
+  riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  todaySchedule: { time: string; action: string }[];
+  days: { date: string; focus: string; actions: string[] }[];
+  animals: { name: string; why: string; action: string }[];
+  feedAndWater: string[];
+  shelter: string[];
+  callVetIf: string[];
+}
+
+// ---------- Per-animal assistant ----------
+export type BriefLevel = 'INFO' | 'WATCH' | 'ACTION';
+export interface BriefPriority {
+  kind?: string;
+  icon?: string;
+  title: string;
+  detail: string;
+  level: BriefLevel;
+}
+export interface AnimalBrief {
+  status: 'GOOD' | 'WATCH' | 'ACTION';
+  headline: string;
+  summary?: string;
+  priorities: BriefPriority[];
+  todayActions: string[];
+  weatherNote: string;
+  watchFor?: string[];
+  suggestedQuestions: string[];
+  provider?: string;
+  model?: string;
+  generatedAt?: string;
+}
+export interface AnimalAssistant {
+  animal: { id: number; name: string; species: Species };
+  brief: AnimalBrief;
+  aiBrief: AnimalBrief | null;
+  aiEnabled: boolean;
+  conversation: { id: number; updatedAt: string; messageCount: number; lastMessage: { content: string; role: string } | null } | null;
+}
+
+// ---------- Farm costs & stock ----------
+export type ItemCategory = 'FEED' | 'MEDICINE' | 'DEWORMER' | 'VACCINE' | 'SUPPLEMENT' | 'FUEL' | 'EQUIPMENT' | 'BEDDING' | 'CLEANING' | 'OTHER';
+export type ExpenseCategory =
+  | 'FEED' | 'MEDICINE' | 'VET' | 'FUEL' | 'LABOR' | 'EQUIPMENT' | 'SUPPLIES' | 'UTILITIES' | 'TRANSPORT' | 'MAINTENANCE' | 'ANIMAL_PURCHASE' | 'OTHER';
+export interface InventoryItem {
+  id: number;
+  ownerId: number;
+  name: string;
+  category: ItemCategory;
+  unit: string;
+  packLabel: string | null;
+  packSize: number | null;
+  quantity: number;
+  packs: number | null;
+  avgUnitCost: number;
+  stockValue: number;
+  lowStockThreshold: number | null;
+  isLow: boolean;
+  isOut: boolean;
+  expiryDate: string | null;
+  expiresInDays: number | null;
+  isExpiring: boolean;
+  supplier: string | null;
+  notes: string | null;
+  photoUrl: string | null;
+  archived: boolean;
+  used30d?: number;
+  daysLeft?: number | null;
+}
+export interface StockMovementRow {
+  id: number;
+  type: 'OPENING' | 'PURCHASE' | 'USAGE' | 'ADJUSTMENT' | 'WASTE';
+  quantity: number;
+  totalCost: number;
+  unitCost: number;
+  occurredAt: string;
+  note: string | null;
+  refType: string | null;
+  by: string | null;
+  batchId?: string;
+  animals: { id: number; name: string; species: Species; profilePhotoUrl?: string | null; quantity: number }[];
+}
+export interface Expense {
+  id: number;
+  category: ExpenseCategory;
+  amount: number;
+  currency: string;
+  spentAt: string;
+  description: string;
+  vendor?: string | null;
+  animalId?: number | null;
+  itemId?: number | null;
+  animal?: { id: number; name: string } | null;
+  item?: { id: number; name: string } | null;
+  creator?: { name: string } | null;
+  /** Team member who paid (defaults to whoever recorded it). */
+  paidById?: number | null;
+  paidBy?: { id: number; name: string } | null;
+  /** Photo or PDF of the slip. */
+  receiptUrl?: string | null;
+  receiptMime?: string | null;
+}
+
+export interface FarmPerson {
+  id: number;
+  name: string;
+  role: 'OWNER' | 'MANAGER' | 'EDITOR' | 'VIEWER';
+}
+export interface FarmSummary {
+  currency: string;
+  period: { name: 'month' | 'quarter' | 'year'; from: string; to: string };
+  totals: { spent: number; previous: number; changePct: number | null; usageCost: number; stockValue: number };
+  byCategory: { category: ExpenseCategory; amount: number }[];
+  monthly: { month: string; total: number; byCategory: Partial<Record<ExpenseCategory, number>> }[];
+  topItemsUsed: { itemId: number; name: string; unit: string; quantity: number; cost: number }[];
+  animalCosts: { id: number; name: string; species: Species; profilePhotoUrl?: string | null; items: number; expenses: number; total: number }[];
+  stock: { items: number; low: { id: number; name: string; quantity: number; unit: string; isOut: boolean }[]; expiring: { id: number; name: string; expiresInDays: number }[] };
+  recentExpenses: Expense[];
+  byPayer: { userId: number | null; name: string; amount: number; count: number }[];
+}
+export interface AnimalCosts {
+  currency: string;
+  totals: { purchase: number; expenses: number; items: number; care: number; total: number; carePerDay: number | null };
+  itemsUsed: { itemId: number; name: string; unit: string; category: ItemCategory; quantity: number; cost: number; times: number }[];
+  expenses: Expense[];
+  usage: { id: number; item: { id: number; name: string; unit: string }; quantity: number; cost: number; occurredAt: string; note: string | null }[];
+}
+export interface MedStock {
+  id: number;
+  name: string;
+  unit: string;
+  quantity: number;
+  doseAmount: number;
+  neededForCourse: number;
+  enough: boolean;
 }

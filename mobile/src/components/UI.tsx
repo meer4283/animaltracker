@@ -3,6 +3,7 @@
  * pastel rounded cards, black pill actions, round icon buttons, and
  * spring-based motion everywhere (Reanimated 4).
  */
+import { mediaUri } from '../config';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator, Image, KeyboardAvoidingView, LayoutChangeEvent, Platform, Pressable, RefreshControl,
@@ -83,10 +84,10 @@ export function FadeIn({ children, index = 0, style }: { children: React.ReactNo
 
 /** Pressable that springs down on touch. */
 export function PressableScale({
-  children, onPress, style, disabled, scaleTo = 0.96, onLongPress,
+  children, onPress, style, disabled, scaleTo = 0.96, onLongPress, accessibilityLabel,
 }: {
   children: React.ReactNode; onPress?: () => void; onLongPress?: () => void; style?: StyleProp<ViewStyle>;
-  disabled?: boolean; scaleTo?: number;
+  disabled?: boolean; scaleTo?: number; accessibilityLabel?: string;
 }) {
   const s = useSharedValue(1);
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
@@ -95,6 +96,8 @@ export function PressableScale({
       onPress={onPress}
       onLongPress={onLongPress}
       disabled={disabled}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={accessibilityLabel}
       onPressIn={() => (s.value = withSpring(scaleTo, SPRING))}
       onPressOut={() => (s.value = withSpring(1, SPRING))}
       style={[a, style]}
@@ -598,7 +601,7 @@ export function Toggle({ label, value, onChange, icon }: { label: string; value:
 
 // ------------------------------------------------------------------ avatars
 export function AnimalAvatar({ url, species, size = 48, tone = 'lavender' }: { url?: string | null; species: string; size?: number; tone?: Tone }) {
-  if (url) return <Image source={{ uri: url }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.border, borderWidth: 2, borderColor: colors.white }} />;
+  if (url) return <Image source={{ uri: mediaUri(url) }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.border, borderWidth: 2, borderColor: colors.white }} />;
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border }}>
       <MIcon name={SPECIES_ICON[species] || 'paw'} size={size * 0.5} color={tone === 'white' ? colors.ink : colors.ink} />

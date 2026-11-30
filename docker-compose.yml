@@ -36,6 +36,15 @@ services:
       timeout: 10s
       retries: 10
 
+  # Local SMTP catcher: every email the API sends shows up at http://localhost:8026
+  mailpit:
+    image: axllent/mailpit:v1.27
+    container_name: animal_tracker_mailpit
+    restart: unless-stopped
+    ports:
+      - "1026:1025"
+      - "8026:8025"
+
 volumes:
   mysql_data:
   rabbitmq_data:
