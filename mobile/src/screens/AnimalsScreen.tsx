@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FlatList, Text, TextInput, View } from 'react-native';
+import { FlatList, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutUp, ZoomIn } from 'react-native-reanimated';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -16,6 +16,7 @@ import { Icon, MIcon } from '../components/Icon';
 import { colors, spacing, toneAt, type } from '../theme';
 import { fmtAge, titleCase } from '../utils/format';
 import type { RootStackParamList } from '../navigation/types';
+import { FlocksPanel } from './FlockScreens';
 
 const STATUSES = ['ALL', 'ACTIVE', 'SOLD', 'DECEASED'] as const;
 
@@ -67,6 +68,9 @@ export default function AnimalsScreen() {
   const [q, setQ] = useState('');
   const [searching, setSearching] = useState(false);
   const [status, setStatus] = useState<(typeof STATUSES)[number]>('ACTIVE');
+  // Individual animals, or birds kept as flocks.
+  const [view, setView] = useState<'ANIMALS' | 'FLOCKS'>('ANIMALS');
+  const flocks = view === 'FLOCKS';
   const query = useQuery({ queryKey: ['animals', q, status], queryFn: () => animalsApi.list({ q: q || undefined, status }) });
   const dash = useQuery({ queryKey: ['dashboard'], queryFn: alertsApi.dashboard });
   const byStatus = dash.data?.totals.byStatus || {};
@@ -99,16 +103,29 @@ export default function AnimalsScreen() {
           />
         </Animated.View>
       ) : null}
-      <View style={{ marginTop: spacing.lg, marginBottom: spacing.lg }}>
-        <SegmentTabs options={STATUSES} value={status} onChange={setStatus} counts={counts} />
+      <View style={{ marginTop: spacing.lg }}>
+        <SegmentTabs options={['ANIMALS', 'FLOCKS'] as const} value={view} onChange={setView} labels={{ ANIMALS: 'Animals', FLOCKS: 'Flocks & birds' }} />
       </View>
+      {!flocks ? (
+        <View style={{ marginTop: spacing.md, marginBottom: spacing.lg }}>
+          <SegmentTabs options={STATUSES} value={status} onChange={setStatus} counts={counts} />
+        </View>
+      ) : null}
     </View>
   );
 
   return (
     <View style={styles.screen}>
       <DotGrid />
-      {query.error ? (
+      {flocks ? (
+        // Its own scroll view: content inside a FlatList header isn't reliably tappable on iOS.
+        <ScrollView contentContainerStyle={{ padding: 20, paddingTop: insets.top + 8, paddingBottom: 140 + insets.bottom }} showsVerticalScrollIndicator={false}>
+          {header}
+          <View style={{ marginTop: spacing.lg }}>
+            <FlocksPanel />
+          </View>
+        </ScrollView>
+      ) : query.error ? (
         <ErrorView message={errorMessage(query.error)} onRetry={query.refetch} />
       ) : (
         <FlatList
@@ -125,7 +142,8 @@ export default function AnimalsScreen() {
       )}
       <Animated.View entering={ZoomIn.delay(300).springify()} style={{ position: 'absolute', right: 20, bottom: insets.bottom + 84 }}>
         <PressableScale
-          onPress={() => nav.navigate('AnimalForm', {})}
+          onPress={() => (flocks ? nav.navigate('FlockForm', undefined) : nav.navigate('AnimalForm', {}))}
+          accessibilityLabel={flocks ? 'Add a flock' : 'Add an animal'}
           scaleTo={0.88}
           style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6 }}
         >

@@ -22,6 +22,7 @@ const CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   TRANSPORT: 'Transport',
   MAINTENANCE: 'Repairs',
   ANIMAL_PURCHASE: 'Animal purchase',
+  HOUSEHOLD: 'Household',
   OTHER: 'Other',
 };
 
@@ -58,6 +59,7 @@ export async function buildExpenseWorkbook(ownerId: number, range: ExportRange) 
       orderBy: [{ spentAt: 'asc' }, { id: 'asc' }],
       include: {
         animal: { select: { name: true, tagNumber: true } },
+        flock: { select: { name: true } },
         item: { select: { name: true } },
         paidBy: { select: { name: true } },
         creator: { select: { name: true } },
@@ -80,11 +82,12 @@ export async function buildExpenseWorkbook(ownerId: number, range: ExportRange) 
   ws.columns = [
     { header: 'Date', key: 'date', width: 12, style: { numFmt: 'dd mmm yyyy' } },
     { header: 'Category', key: 'category', width: 16 },
+    { header: 'For', key: 'scope', width: 8 },
     { header: 'Description', key: 'description', width: 40 },
     { header: 'Amount', key: 'amount', width: 16 },
     { header: 'Paid by', key: 'paidBy', width: 18 },
     { header: 'Paid to', key: 'vendor', width: 22 },
-    { header: 'Animal', key: 'animal', width: 18 },
+    { header: 'Animal / flock', key: 'animal', width: 20 },
     { header: 'Stock item', key: 'item', width: 22 },
     { header: 'Receipt', key: 'receipt', width: 12 },
     { header: 'Recorded by', key: 'createdBy', width: 18 },
@@ -93,11 +96,12 @@ export async function buildExpenseWorkbook(ownerId: number, range: ExportRange) 
     const row = ws.addRow({
       date: e.spentAt,
       category: CATEGORY_LABEL[e.category],
+      scope: e.scope === 'HOUSE' ? 'House' : 'Farm',
       description: e.description,
       amount: Number(e.amount),
       paidBy: e.paidBy?.name ?? '',
       vendor: e.vendor ?? '',
-      animal: e.animal ? `${e.animal.name}${e.animal.tagNumber ? ` #${e.animal.tagNumber}` : ''}` : '',
+      animal: e.animal ? `${e.animal.name}${e.animal.tagNumber ? ` #${e.animal.tagNumber}` : ''}` : e.flock ? `Flock: ${e.flock.name}` : '',
       item: e.item?.name ?? '',
       receipt: e.receiptUrl ? 'Open' : '',
       createdBy: e.creator?.name ?? '',

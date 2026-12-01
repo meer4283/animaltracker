@@ -5,7 +5,8 @@ import { ah, notFound, badRequest, type ValidatedRequest } from '../lib/errors';
 import { validate } from '../middleware/validate';
 import { logActivity, removeActivitiesFor } from '../services/activity';
 import { generateDoses, regenerateFutureDoses } from '../services/doseSchedule';
-import { z, id, date, optStr } from './common';
+import { z, id, date, optStr, optNum } from './common';
+import { removeLinkedExpense, syncLinkedExpense } from '../services/linkedExpense';
 import * as inv from '../services/inventory';
 
 // Mounted at /api/animals/:animalId/medications
@@ -29,6 +30,8 @@ const base = z.object({
   // Take each given dose from farm stock (e.g. 5 ml from the Ceftiofur bottle).
   inventoryItemId: id.nullable().optional(),
   doseAmount: z.coerce.number().positive().max(1e6).nullable().optional(),
+  /** What the course cost. Ignored for expenses when taken from stock (already paid at purchase). */
+  cost: optNum,
 });
 const createBody = base.refine((b) => !b.endAt || b.endAt > b.startAt, { message: 'endAt must be after startAt', path: ['endAt'] });
 const updateBody = base.partial().extend({ status: z.enum(['ACTIVE', 'COMPLETED', 'STOPPED']).optional() });
@@ -68,6 +71,22 @@ async function syncDoseStock(med: Medication, dose: MedicationDose, status: Dose
     return prisma.$transaction((tx) => inv.reverseMovements(tx, existing));
   }
   return null;
+}
+
+/** A bought-in course is a MEDICINE expense; medicine taken from stock was paid for at purchase. */
+function syncCost(med: Medication, animal: { id: number; name: string; ownerId: number }, userId: number) {
+  return syncLinkedExpense({
+    sourceType: 'medication',
+    sourceId: med.id,
+    ownerId: animal.ownerId,
+    amount: med.inventoryItemId || med.cost == null ? null : Number(med.cost),
+    category: 'MEDICINE',
+    description: `${med.name}: ${animal.name}`,
+    spentAt: med.startAt,
+    vendor: med.prescribedBy,
+    animalId: animal.id,
+    userId,
+  });
 }
 
 async function findMed(req: ValidatedRequest) {
@@ -176,6 +195,7 @@ router.post(
       );
       return m;
     });
+    await syncCost(med, req.animal, req.user.id);
     const doses = await prisma.medicationDose.findMany({ where: { medicationId: med.id }, orderBy: { scheduledAt: 'asc' } });
     res.status(201).json({ medication: med, doses });
   }),
@@ -188,6 +208,13 @@ router.patch(
     const before = await findMed(req);
     if (req.body.inventoryItemId) await assertStockItem({ ...req, body: { doseAmount: before.doseAmount, ...req.body } });
     const med = await prisma.medication.update({ where: { id: before.id }, data: req.body });
+    await syncCost(med, req.animal, req.user.id);
+    if (['name', 'dosage', 'startAt'].some((k) => k in req.body)) {
+      await prisma.activity.updateMany({
+        where: { refType: 'medication', refId: med.id, title: { startsWith: 'Started' } },
+        data: { title: `Started ${med.name} (${med.dosage})`, occurredAt: med.startAt },
+      });
+    }
     const scheduleChanged = ['intervalHours', 'startAt', 'endAt', 'totalDoses'].some((k) => k in req.body);
     if (med.status !== 'ACTIVE') {
       await prisma.medicationDose.deleteMany({ where: { medicationId: med.id, status: 'PENDING', scheduledAt: { gte: new Date() } } });
@@ -215,6 +242,7 @@ router.delete(
     const med = await findMed(req);
     await prisma.medication.delete({ where: { id: med.id } });
     await removeActivitiesFor('medication', med.id);
+    await removeLinkedExpense('medication', med.id);
     res.status(204).end();
   }),
 );

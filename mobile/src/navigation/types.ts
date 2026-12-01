@@ -1,5 +1,5 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import type { Expense, ExpertKey, InventoryItem, ReportType } from '../api/types';
+import type { Activity, Expense, Flock, FlockEventType, ExpertKey, HealthRecord, InventoryItem, Medication, RecurringExpense, ReportType, ReproductionRecord, WeightRecord } from '../api/types';
 
 export type RootStackParamList = {
   Onboarding: undefined;
@@ -18,6 +18,10 @@ export type RootStackParamList = {
   Weather: { ownerId?: number } | undefined;
   Alerts: undefined;
   InventoryItem: { itemId: number };
+  Flock: { flockId: number };
+  FlockForm: { flock?: Flock; ownerId?: number } | undefined;
+  FlockEvent: { flockId: number; type: FlockEventType };
+  RecurringForm: { ownerId?: number; recurring?: RecurringExpense } | undefined;
   ItemForm: { ownerId?: number; item?: InventoryItem } | undefined;
   UseItem: { ownerId?: number; itemId?: number; animalId?: number } | undefined;
   AddStock: { itemId: number };
@@ -27,12 +31,12 @@ export type RootStackParamList = {
   Tabs: undefined;
   AnimalDetail: { animalId: number; tab?: AnimalTab };
   AnimalForm: { animalId?: number };
-  AddWeight: { animalId: number };
-  AddHealth: { animalId: number };
-  AddMedication: { animalId: number };
+  AddWeight: { animalId: number; record?: WeightRecord };
+  AddHealth: { animalId: number; record?: HealthRecord };
+  AddMedication: { animalId: number; medication?: Medication };
   MedicationDetail: { animalId: number; medicationId: number };
-  AddReproduction: { animalId: number };
-  AddNote: { animalId: number };
+  AddReproduction: { animalId: number; record?: ReproductionRecord };
+  AddNote: { animalId: number; activity?: Activity };
   Chat: { conversationId?: number; expert: ExpertKey; animalId?: number | null; initialMessage?: string; title?: string; /** Start recording a voice question on open. */ voice?: boolean };
   AiReport: { reportId?: number; animalId?: number; type?: ReportType; photoId?: number };
   Reminders: undefined;

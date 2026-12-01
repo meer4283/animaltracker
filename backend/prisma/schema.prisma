@@ -222,6 +222,7 @@ enum ItemCategory {
   EQUIPMENT
   BEDDING
   CLEANING
+  HOUSEHOLD
   OTHER
 }
 
@@ -237,6 +238,7 @@ enum ExpenseCategory {
   TRANSPORT
   MAINTENANCE
   ANIMAL_PURCHASE
+  HOUSEHOLD
   OTHER
 }
 
@@ -283,6 +285,42 @@ enum InvitationStatus {
 }
 
 // ----------------------------- Models --------------------------------
+
+/// Farm purchases vs things bought for the house.
+enum CostScope {
+  FARM
+  HOUSE
+}
+
+enum FlockPurpose {
+  LAYERS
+  BROILERS
+  BREEDERS
+  MIXED
+  OTHER
+}
+
+enum FlockStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum FlockEventType {
+  ADDED
+  DIED
+  SOLD
+  CULLED
+  EGGS
+  FEED
+  NOTE
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
 
 model User {
   id              Int       @id @default(autoincrement())
@@ -337,6 +375,12 @@ model User {
   expensesPaid     Expense[]            @relation("ExpensePayer")
   stockMovements   StockMovement[]      @relation("MovementOwner")
   movementsCreated StockMovement[]      @relation("MovementCreator")
+  flocks           Flock[]              @relation("FlockOwner")
+  flocksCreated    Flock[]              @relation("FlockCreator")
+  flockEvents      FlockEvent[]
+  recurringOwned   RecurringExpense[]   @relation("RecurringOwner")
+  recurringCreated RecurringExpense[]   @relation("RecurringCreator")
+  recurringPaid    RecurringExpense[]   @relation("RecurringPayer")
 
   @@map("users")
 }
@@ -608,6 +652,8 @@ model Medication {
   healthRecordId  Int?             @map("health_record_id")
   inventoryItemId Int?             @map("inventory_item_id")
   doseAmount      Decimal?         @map("dose_amount") @db.Decimal(12, 3)
+  /// What the course cost (recorded as a MEDICINE expense when not taken from stock).
+  cost            Decimal?         @db.Decimal(12, 2)
   name            String           @db.VarChar(191)
   dosage          String           @db.VarChar(64)
   route           MedicationRoute  @default(ORAL)
@@ -798,6 +844,7 @@ model InventoryItem {
   ownerId           Int          @map("owner_id")
   name              String       @db.VarChar(150)
   category          ItemCategory @default(OTHER)
+  scope             CostScope    @default(FARM)
   unit              String       @db.VarChar(16)
   packLabel         String?      @map("pack_label") @db.VarChar(32)
   packSize          Decimal?     @map("pack_size") @db.Decimal(14, 3)
@@ -820,6 +867,7 @@ model InventoryItem {
   movements   StockMovement[]
   expenses    Expense[]
   medications Medication[]
+  flockEvents FlockEvent[]
 
   @@index([ownerId, archived])
   @@map("inventory_items")
@@ -829,13 +877,18 @@ model Expense {
   id          Int             @id @default(autoincrement())
   ownerId     Int             @map("owner_id")
   category    ExpenseCategory @default(OTHER)
+  scope       CostScope       @default(FARM)
   amount      Decimal         @db.Decimal(12, 2)
   currency    String          @db.VarChar(8)
   spentAt     DateTime        @map("spent_at") @db.DateTime(3)
   description String          @db.VarChar(255)
   vendor      String?         @db.VarChar(120)
   animalId    Int?            @map("animal_id")
+  flockId     Int?            @map("flock_id")
   itemId      Int?            @map("item_id")
+  /// Record this expense came from: health_record, medication, flock, flock_event, recurring_expense.
+  sourceType  String?         @map("source_type") @db.VarChar(32)
+  sourceId    Int?            @map("source_id")
   receiptUrl  String?         @map("receipt_url") @db.VarChar(500)
   receiptMime String?         @map("receipt_mime") @db.VarChar(64)
   paidById    Int?            @map("paid_by_id")
@@ -846,6 +899,7 @@ model Expense {
   owner     User            @relation("ExpenseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   creator   User?           @relation("ExpenseCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   animal    Animal?         @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  flock     Flock?          @relation(fields: [flockId], references: [id], onDelete: SetNull)
   item      InventoryItem?  @relation(fields: [itemId], references: [id], onDelete: SetNull)
   paidBy    User?           @relation("ExpensePayer", fields: [paidById], references: [id], onDelete: SetNull)
   movements StockMovement[]
@@ -853,6 +907,7 @@ model Expense {
   @@index([ownerId, spentAt])
   @@index([animalId])
   @@index([ownerId, paidById])
+  @@index([sourceType, sourceId])
   @@map("expenses")
 }
 
@@ -889,4 +944,94 @@ model StockMovement {
   @@index([batchId])
   @@index([refType, refId])
   @@map("stock_movements")
+}
+
+/// Birds (or other small stock) kept as one group: headcount, deaths, eggs, feed.
+model Flock {
+  id                 Int          @id @default(autoincrement())
+  ownerId            Int          @map("owner_id")
+  name               String       @db.VarChar(120)
+  species            Species      @default(POULTRY)
+  birdType           String?      @map("bird_type") @db.VarChar(64)
+  purpose            FlockPurpose @default(LAYERS)
+  housing            String?      @db.VarChar(120)
+  startDate          DateTime     @map("start_date") @db.Date
+  startCount         Int          @map("start_count")
+  currentCount       Int          @map("current_count")
+  ageWeeksAtStart    Int?         @map("age_weeks_at_start")
+  status             FlockStatus  @default(ACTIVE)
+  photoUrl           String?      @map("photo_url") @db.VarChar(500)
+  notes              String?      @db.Text
+  mortalityAlertedAt DateTime?    @map("mortality_alerted_at") @db.DateTime(3)
+  createdBy          Int?         @map("created_by")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner    User         @relation("FlockOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator  User?        @relation("FlockCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  events   FlockEvent[]
+  expenses Expense[]
+
+  @@index([ownerId, status])
+  @@map("flocks")
+}
+
+model FlockEvent {
+  id         Int            @id @default(autoincrement())
+  flockId    Int            @map("flock_id")
+  type       FlockEventType
+  occurredAt DateTime       @map("occurred_at") @db.DateTime(3)
+  /// Birds added/died/sold/culled, or eggs collected.
+  count      Int?
+  /// Broken / unusable eggs (EGGS).
+  broken     Int?
+  cause      String?        @db.VarChar(191)
+  /// Sale income (SOLD) or purchase cost (ADDED).
+  amount     Decimal?       @db.Decimal(12, 2)
+  itemId     Int?           @map("item_id")
+  /// Feed used, in the stock item's unit (FEED).
+  quantity   Decimal?       @db.Decimal(14, 3)
+  /// Value of the feed used (FEED).
+  cost       Decimal?       @db.Decimal(12, 2)
+  note       String?        @db.VarChar(500)
+  createdBy  Int?           @map("created_by")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+
+  flock   Flock          @relation(fields: [flockId], references: [id], onDelete: Cascade)
+  item    InventoryItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  creator User?          @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([flockId, type, occurredAt])
+  @@map("flock_events")
+}
+
+/// Salaries, rent and other regular bills: reminded before they're due, recorded as expenses.
+model RecurringExpense {
+  id               Int                 @id @default(autoincrement())
+  ownerId          Int                 @map("owner_id")
+  title            String              @db.VarChar(191)
+  category         ExpenseCategory     @default(LABOR)
+  scope            CostScope           @default(FARM)
+  amount           Decimal             @db.Decimal(12, 2)
+  payee            String?             @db.VarChar(120)
+  paidById         Int?                @map("paid_by_id")
+  frequency        RecurrenceFrequency @default(MONTHLY)
+  nextDueDate      DateTime            @map("next_due_date") @db.Date
+  remindDaysBefore Int                 @default(1) @map("remind_days_before")
+  autoRecord       Boolean             @default(false) @map("auto_record")
+  active           Boolean             @default(true)
+  remindedFor      DateTime?           @map("reminded_for") @db.Date
+  lastPaidAt       DateTime?           @map("last_paid_at") @db.DateTime(3)
+  notes            String?             @db.VarChar(500)
+  createdBy        Int?                @map("created_by")
+  createdAt        DateTime            @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner   User  @relation("RecurringOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator User? @relation("RecurringCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  paidBy  User? @relation("RecurringPayer", fields: [paidById], references: [id], onDelete: SetNull)
+
+  @@index([active, nextDueDate])
+  @@index([ownerId])
+  @@map("recurring_expenses")
 }

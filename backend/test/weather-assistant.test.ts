@@ -82,6 +82,9 @@ test('per-animal assistant: brief, suggestions, access control', async () => {
   const animals = await call('GET', '/api/animals?status=ALL', null, demo.accessToken);
   const bella = animals.body.items.find((a) => a.name === 'Bella');
   assert.ok(bella);
+  // The seeded course runs out a few days after seeding; start one so the brief always has a medicine.
+  const course = await call('POST', `/api/animals/${bella.id}/medications`, { name: 'Test multivitamin', dosage: '5 ml', intervalHours: 24, totalDoses: 3 }, demo.accessToken);
+  assert.equal(course.status, 201, JSON.stringify(course.body));
   const res = await call('GET', `/api/ai/animals/${bella.id}/assistant`, null, demo.accessToken);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const { brief } = res.body;
@@ -91,6 +94,7 @@ test('per-animal assistant: brief, suggestions, access control', async () => {
   assert.ok(brief.priorities.some((p) => p.kind === 'MEDICINE'), 'Bella is on an active course');
   assert.ok(brief.suggestedQuestions.length >= 2);
   assert.ok(brief.suggestedQuestions.every((q) => q.endsWith('?') || q.endsWith('.')));
+  await call('DELETE', `/api/animals/${bella.id}/medications/${course.body.medication.id}`, null, demo.accessToken);
 
   // Team member (editor) gets the same assistant; outsiders don't.
   const member = await call('GET', `/api/ai/animals/${bella.id}/assistant`, null, ali.accessToken);

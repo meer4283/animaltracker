@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import express from 'express';
 import { prisma } from '../lib/prisma';
-import { ah, badRequest } from '../lib/errors';
+import { ah, badRequest, notFound } from '../lib/errors';
 import { animalScope, roleMap, roleFor, can, permissionsFor, deniedMessage } from '../services/access';
 import { forbidden } from '../lib/errors';
 import { validate } from '../middleware/validate';
@@ -300,6 +300,28 @@ router.post(
   ah(async (req, res) => {
     const activity = await logActivity({ ...req.body, animalId: req.animal.id, userId: req.user.id });
     res.status(201).json({ activity });
+  }),
+);
+
+/** Edit a note / feeding entry (other entries follow their source record). */
+router.patch(
+  '/:animalId/timeline/:activityId',
+  loadAnimal,
+  validate({
+    params: z.object({ animalId: id, activityId: id }),
+    body: z.object({
+      type: z.enum(['NOTE', 'FEEDING']).optional(),
+      title: z.string().trim().min(1).max(191).optional(),
+      description: optStr(5000),
+      occurredAt: date.optional(),
+    }),
+  }),
+  ah(async (req, res) => {
+    const existing = await prisma.activity.findFirst({ where: { id: req.params.activityId, animalId: req.animal.id } });
+    if (!existing) throw notFound('Timeline entry');
+    if (!['NOTE', 'FEEDING'].includes(existing.type)) throw badRequest('Only notes and feeding entries can be edited here; edit the record they came from');
+    const activity = await prisma.activity.update({ where: { id: existing.id }, data: req.body });
+    res.json({ activity });
   }),
 );
 

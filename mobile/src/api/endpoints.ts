@@ -6,7 +6,7 @@ import type {
   TeamOverview, TeamRole, Invitation, TeamMember, SharedFarm, AdminUser, AdminStats,
   HerdWeather, GeoPlace, WeatherPlan, AnimalAssistant, AnimalBrief,
   InventoryItem, StockMovementRow, Expense, FarmSummary, AnimalCosts, MedStock,
-  FarmPerson, Language, VoiceReply,
+  FarmPerson, Language, VoiceReply, Flock, FlockDetail, FlockEvent, RecurringExpense, Newborn,
 } from './types';
 
 type Body = Record<string, unknown>;
@@ -80,25 +80,32 @@ export const animalsApi = {
   timeline: (id: number, page = 1, type?: string) =>
     api.get<Paged<Activity>>(`/animals/${id}/timeline`, { params: { page, limit: 30, type } }).then((r) => r.data),
   addNote: (id: number, body: Body) => api.post(`/animals/${id}/timeline`, body),
+  updateNote: (id: number, activityId: number, body: Body) => api.patch(`/animals/${id}/timeline/${activityId}`, body),
+  removeNote: (id: number, activityId: number) => api.delete(`/animals/${id}/timeline/${activityId}`),
 };
 
 export const weightsApi = {
   list: (id: number) => api.get<{ items: WeightRecord[] }>(`/animals/${id}/weights`).then((r) => r.data.items),
   growth: (id: number) => api.get<GrowthResponse>(`/animals/${id}/weights/growth`).then((r) => r.data),
   add: (id: number, body: Body) => api.post(`/animals/${id}/weights`, body),
+  update: (id: number, weightId: number, body: Body) => api.patch(`/animals/${id}/weights/${weightId}`, body),
   remove: (id: number, weightId: number) => api.delete(`/animals/${id}/weights/${weightId}`),
 };
 
 export const healthApi = {
   list: (id: number) => api.get<Paged<HealthRecord>>(`/animals/${id}/health`, { params: { limit: 100 } }).then((r) => r.data.items),
   add: (id: number, body: Body) => api.post(`/animals/${id}/health`, body),
+  update: (id: number, recordId: number, body: Body) => api.patch(`/animals/${id}/health/${recordId}`, body),
   remove: (id: number, recordId: number) => api.delete(`/animals/${id}/health/${recordId}`),
 };
 
 export const reproductionApi = {
   list: (id: number) =>
     api.get<{ items: ReproductionRecord[]; summary: ReproductionSummary }>(`/animals/${id}/reproduction`).then((r) => r.data),
-  add: (id: number, body: Body) => api.post(`/animals/${id}/reproduction`, body),
+  /** BIRTH can carry `offspring` (newborns registered as animals) and `sireId`. */
+  add: (id: number, body: Body & { offspring?: Newborn[]; sireId?: number | null }) =>
+    api.post<{ record: ReproductionRecord; offspring?: Animal[] }>(`/animals/${id}/reproduction`, body).then((r) => r.data),
+  update: (id: number, recordId: number, body: Body) => api.patch(`/animals/${id}/reproduction/${recordId}`, body),
   remove: (id: number, recordId: number) => api.delete(`/animals/${id}/reproduction/${recordId}`),
 };
 
@@ -139,7 +146,7 @@ export const alertsApi = {
 };
 
 export const farmApi = {
-  items: (params: { ownerId?: number; category?: string; q?: string; status?: string } = {}) =>
+  items: (params: { ownerId?: number; category?: string; scope?: string; q?: string; status?: string } = {}) =>
     api.get<{ items: InventoryItem[]; currency: string; totals: { count: number; value: number; low: number; expiring: number } }>('/farm/items', { params }).then((r) => r.data),
   item: (id: number) =>
     api.get<{ item: InventoryItem; movements: StockMovementRow[]; currency: string; permissions: { edit: boolean; manage: boolean } }>(`/farm/items/${id}`).then((r) => r.data),
@@ -153,7 +160,7 @@ export const farmApi = {
     api.post<{ item: InventoryItem; used: number; cost: number; animals: number }>(`/farm/items/${id}/use`, body).then((r) => r.data),
   adjust: (id: number, body: Body) => api.post<{ item: InventoryItem }>(`/farm/items/${id}/adjust`, body).then((r) => r.data),
   undo: (movementId: number) => api.delete<{ item: InventoryItem; undone: number }>(`/farm/movements/${movementId}`).then((r) => r.data),
-  expenses: (params: { ownerId?: number; category?: string; animalId?: number; paidById?: number; from?: string; to?: string; page?: number } = {}) =>
+  expenses: (params: { ownerId?: number; category?: string; scope?: string; animalId?: number; flockId?: number; paidById?: number; from?: string; to?: string; page?: number } = {}) =>
     api.get<Paged<Expense> & { total: number; currency: string }>('/farm/expenses', { params: { limit: 50, ...params } }).then((r) => r.data),
   addExpense: (body: Body) => api.post<{ expense: Expense }>('/farm/expenses', body).then((r) => r.data.expense),
   updateExpense: (id: number, body: Body) => api.patch<{ expense: Expense }>(`/farm/expenses/${id}`, body).then((r) => r.data.expense),
@@ -169,6 +176,28 @@ export const farmApi = {
     api.post<{ sentTo: string; queued?: boolean }>('/farm/expenses/export-email', { month, ownerId }).then((r) => r.data),
   summary: (period: string, ownerId?: number) => api.get<FarmSummary>('/farm/summary', { params: { period, ownerId } }).then((r) => r.data),
   animalCosts: (animalId: number) => api.get<AnimalCosts>(`/farm/animals/${animalId}/costs`).then((r) => r.data),
+};
+
+export const flocksApi = {
+  list: (params: { ownerId?: number; status?: 'ACTIVE' | 'CLOSED' } = {}) =>
+    api.get<{ items: Flock[]; currency: string }>('/flocks', { params }).then((r) => r.data),
+  get: (id: number) => api.get<FlockDetail>(`/flocks/${id}`).then((r) => r.data),
+  create: (body: Body) => api.post<{ flock: Flock }>('/flocks', body).then((r) => r.data.flock),
+  update: (id: number, body: Body) => api.patch<{ flock: Flock }>(`/flocks/${id}`, body).then((r) => r.data.flock),
+  remove: (id: number) => api.delete(`/flocks/${id}`),
+  setPhoto: (id: number, file: UploadFile) => upload<{ flock: Flock }>(`/flocks/${id}/photo`, 'photo', file).then((d) => d.flock),
+  addEvent: (id: number, body: Body) => api.post<{ event: FlockEvent; flock: Flock }>(`/flocks/${id}/events`, body).then((r) => r.data),
+  removeEvent: (id: number, eventId: number) => api.delete<{ flock: Flock }>(`/flocks/${id}/events/${eventId}`).then((r) => r.data.flock),
+};
+
+export const recurringApi = {
+  list: (ownerId?: number) =>
+    api.get<{ items: RecurringExpense[]; currency: string; monthlyTotal: number; dueCount: number }>('/farm/recurring', { params: { ownerId } }).then((r) => r.data),
+  create: (body: Body) => api.post<{ recurring: RecurringExpense }>('/farm/recurring', body).then((r) => r.data.recurring),
+  update: (id: number, body: Body) => api.patch<{ recurring: RecurringExpense }>(`/farm/recurring/${id}`, body).then((r) => r.data.recurring),
+  remove: (id: number) => api.delete(`/farm/recurring/${id}`),
+  pay: (id: number, body: { amount?: number; paidAt?: string; paidById?: number | null; note?: string } = {}) =>
+    api.post<{ expense: Expense; recurring: RecurringExpense }>(`/farm/recurring/${id}/pay`, body).then((r) => r.data),
 };
 
 export const weatherApi = {

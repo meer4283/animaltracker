@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withDelay, withSpring } from 'react-native-reanimated';
 import Svg, { Line } from 'react-native-svg';
@@ -67,6 +67,8 @@ export default function StackedBarChart({
   const lastWithData = data.reduce((acc, d, i) => (d.values.some((v) => v) ? i : acc), data.length - 1);
   const [selected, setSelected] = useState<number | undefined>(initialSelected ?? (data.length ? lastWithData : undefined));
   const [plotW, setPlotW] = useState(0);
+  // When the columns don't all fit, start scrolled to the newest (rightmost) one.
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Fill the card width when columns fit; otherwise scroll at a comfortable minimum width.
   const COL_W = plotW ? Math.max(MIN_COL, Math.min(MAX_COL, (plotW - GAP * (data.length - 1)) / Math.max(data.length, 1))) : 52;
   const totals = data.map((d) => d.values.reduce<number>((s, v) => s + (v ?? 0), 0));
@@ -88,6 +90,8 @@ export default function StackedBarChart({
           ))}
         </View>
         <ScrollView
+          ref={scroller}
+          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: false })}
           horizontal
           showsHorizontalScrollIndicator={false}
           onLayout={(e) => setPlotW(e.nativeEvent.layout.width)}

@@ -18,6 +18,7 @@ export const ITEM_CATS: { key: ItemCategory; label: string; icon: MdiName; tone:
   { key: 'EQUIPMENT', label: 'Equipment', icon: 'tools', tone: 'white', units: ['piece', 'set'] },
   { key: 'BEDDING', label: 'Bedding', icon: 'layers-outline', tone: 'blush', units: ['kg', 'bale', 'bag'] },
   { key: 'CLEANING', label: 'Cleaning', icon: 'spray-bottle', tone: 'sky', units: ['L', 'ml', 'kg', 'piece'] },
+  { key: 'HOUSEHOLD', label: 'Household', icon: 'home-outline', tone: 'blush', units: ['kg', 'L', 'piece', 'pack'] },
   { key: 'OTHER', label: 'Other', icon: 'package-variant-closed', tone: 'white', units: ['piece', 'kg', 'L', 'ml'] },
 ];
 export const ITEM_CAT = Object.fromEntries(ITEM_CATS.map((c) => [c.key, c])) as Record<ItemCategory, (typeof ITEM_CATS)[number]>;
@@ -34,8 +35,11 @@ export const EXPENSE_CATS: { key: ExpenseCategory; label: string; icon: MdiName;
   { key: 'TRANSPORT', label: 'Transport', icon: 'truck-outline', color: '#A9D8C0' },
   { key: 'MAINTENANCE', label: 'Repairs', icon: 'hammer-wrench', color: '#E3B7A0' },
   { key: 'ANIMAL_PURCHASE', label: 'Animals', icon: 'cow', color: '#F2C9A0' },
+  { key: 'HOUSEHOLD', label: 'Household', icon: 'home-outline', color: '#F4C6D7' },
   { key: 'OTHER', label: 'Other', icon: 'dots-horizontal-circle-outline', color: '#CFCFC9' },
 ];
+export const SCOPE_LABEL = { FARM: 'Farm', HOUSE: 'House' } as const;
+
 export const EXPENSE_CAT = Object.fromEntries(EXPENSE_CATS.map((c) => [c.key, c])) as Record<ExpenseCategory, (typeof EXPENSE_CATS)[number]>;
 
 /** Stock gauge: fill relative to a "full" level (pack size x 2 or 3x the alert level). */

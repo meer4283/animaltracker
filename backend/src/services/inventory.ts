@@ -26,6 +26,7 @@ const ITEM_TO_EXPENSE: Record<ItemCategory, ExpenseCategory> = {
   EQUIPMENT: 'EQUIPMENT',
   BEDDING: 'SUPPLIES',
   CLEANING: 'SUPPLIES',
+  HOUSEHOLD: 'HOUSEHOLD',
   OTHER: 'SUPPLIES',
 };
 const ITEM_TO_ACTIVITY: Partial<Record<ItemCategory, ActivityType>> = { FEED: 'FEEDING', SUPPLEMENT: 'FEEDING', MEDICINE: 'MEDICATION', DEWORMER: 'MEDICATION', VACCINE: 'MEDICATION' };
@@ -73,6 +74,7 @@ async function addStock(tx: Tx, itemId: number, { quantity, totalCost = 0, suppl
       data: {
         ownerId: item.ownerId,
         category: ITEM_TO_EXPENSE[item.category] || 'SUPPLIES',
+        scope: item.scope,
         amount: r2(totalCost),
         currency,
         spentAt: occurredAt,

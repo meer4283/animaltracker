@@ -22,7 +22,7 @@ import { authApi } from '../api/endpoints';
 export const PUSH_CHANNEL_ID = 'alerts';
 
 type PushData = { [key: string]: string | object | undefined };
-export type OpenTarget = { animalId?: number };
+export type OpenTarget = { animalId?: number; flockId?: number; farm?: boolean };
 
 let currentToken: string | null = null;
 let stopRefresh: (() => void) | null = null;
@@ -74,8 +74,16 @@ export async function unregisterPush() {
 }
 
 function targetOf(data?: PushData): OpenTarget {
-  const id = Number(data?.animalId);
-  return Number.isFinite(id) && id > 0 ? { animalId: id } : {};
+  const idOf = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+  const animalId = idOf(data?.animalId);
+  if (animalId) return { animalId };
+  const flockId = idOf(data?.flockId);
+  if (flockId) return { flockId };
+  if (data?.screen === 'Recurring') return { farm: true };
+  return {};
 }
 
 /**

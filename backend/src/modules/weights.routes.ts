@@ -108,17 +108,17 @@ router.get(
   }),
 );
 
+const weightBody = z.object({
+  weightKg: z.coerce.number().positive().max(5000),
+  recordedAt: date.default(() => new Date()),
+  method: z.enum(['SCALE', 'TAPE', 'ESTIMATE']).default('SCALE'),
+  bodyConditionScore: z.coerce.number().min(1).max(9).nullable().optional(),
+  note: optStr(500),
+});
+
 router.post(
   '/',
-  validate({
-    body: z.object({
-      weightKg: z.coerce.number().positive().max(5000),
-      recordedAt: date.default(() => new Date()),
-      method: z.enum(['SCALE', 'TAPE', 'ESTIMATE']).default('SCALE'),
-      bodyConditionScore: z.coerce.number().min(1).max(9).nullable().optional(),
-      note: optStr(500),
-    }),
-  }),
+  validate({ body: weightBody }),
   ah(async (req, res) => {
     const a = req.animal;
     const previous = await prisma.weightRecord.findFirst({
@@ -143,6 +143,33 @@ router.post(
     // Async: worker checks for abnormal weight loss and raises an alert.
     await publishEvent('weight.recorded', { animalId: a.id, userId: req.user.id, weightRecordId: record.id });
     res.status(201).json({ record });
+  }),
+);
+
+/** Correct a weigh-in (value, date, method, note). */
+router.patch(
+  '/:weightId',
+  validate({
+    params: z.object({ animalId: id, weightId: id }),
+    // No defaults on edit: only the fields sent are changed.
+    body: z.object({
+      weightKg: z.coerce.number().positive().max(5000).optional(),
+      recordedAt: date.optional(),
+      method: z.enum(['SCALE', 'TAPE', 'ESTIMATE']).optional(),
+      bodyConditionScore: z.coerce.number().min(1).max(9).nullable().optional(),
+      note: optStr(500),
+    }),
+  }),
+  ah(async (req, res) => {
+    const existing = await prisma.weightRecord.findFirst({ where: { id: req.params.weightId, animalId: req.animal.id } });
+    if (!existing) throw notFound('Weight record');
+    const record = await prisma.weightRecord.update({ where: { id: existing.id }, data: req.body });
+    await syncCurrentWeight(req.animal.id);
+    await prisma.activity.updateMany({
+      where: { refType: 'weight_record', refId: record.id },
+      data: { title: `Weighed ${record.weightKg} kg`, occurredAt: record.recordedAt },
+    });
+    res.json({ record });
   }),
 );
 

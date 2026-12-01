@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Alert, Image, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { animalsApi, healthApi, medsApi, reproductionApi, weightsApi } from '../api/endpoints';
+import { animalsApi, healthApi, medsApi, photosApi, reproductionApi, weightsApi, type UploadFile } from '../api/endpoints';
+import { askForMedia } from '../components/Media';
+import { mediaUri } from '../config';
 import { errorMessage } from '../api/client';
 import type { AcquisitionType, Gender, HealthType, MedRoute, ReproEvent, Species } from '../api/types';
 import {
-  BackBar, Badge, Button, Card, Chips, DateField, FadeIn, Field, Loading, RichTitle, Screen, Section, SegmentMeter, Toggle, styles,
+  BackBar, Badge, Button, Card, Chips, DateField, FadeIn, Field, IconButton, Loading, PressableScale, RichTitle, Screen, Section, SegmentMeter, Toggle, styles,
 } from '../components/UI';
 import { Icon, MIcon } from '../components/Icon';
 import Animated, { FadeOutLeft, LinearTransition } from 'react-native-reanimated';
@@ -73,7 +75,14 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
   const [status, setStatus] = useState<(typeof STATUS)[number]>('ACTIVE');
   const [dob, setDob] = useState<Date | null>(null);
   const [purchaseDate, setPurchaseDate] = useState<Date | null>(new Date());
+  // Profile picture chosen in the form, uploaded after saving.
+  const [photo, setPhoto] = useState<UploadFile | null>(null);
   const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const pickPhoto = async () => {
+    const picked = await askForMedia('Profile photo', 'photo');
+    if (picked) setPhoto(picked.file);
+  };
+  const currentPhoto = photo?.uri || mediaUri(existing.data?.animal.profilePhotoUrl);
 
   useEffect(() => {
     const a = existing.data?.animal;
@@ -105,10 +114,15 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
     if (editId) {
       body.status = status;
       if (status === 'SOLD') Object.assign(body, { soldPrice: num(f.soldPrice), soldDate: new Date().toISOString() });
-      return animalsApi.update(editId, body);
+      const updated = await animalsApi.update(editId, body);
+      if (photo) await photosApi.upload(editId, photo, { setAsProfile: true });
+      return updated;
     }
     if (herdId && herdId !== user?.id) body.ownerId = herdId;
     const created = await animalsApi.create(body);
+    if (photo) {
+      await photosApi.upload(created.id, photo, { setAsProfile: true }).catch((e) => Alert.alert('Animal saved', `The photo did not upload: ${errorMessage(e)}`));
+    }
     navigation.replace('AnimalDetail', { animalId: created.id });
   }, () => editId && navigation.goBack());
 
@@ -130,6 +144,19 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
           onChange={(v) => setHerdId(Number(v))}
         />
       ) : null}
+      <PressableScale onPress={pickPhoto} accessibilityLabel={currentPhoto ? 'Change photo' : 'Add a photo'} style={{ alignSelf: 'center', marginBottom: spacing.lg }}>
+        {currentPhoto ? (
+          <Image source={{ uri: currentPhoto }} style={{ width: 112, height: 112, borderRadius: 56, backgroundColor: colors.border }} />
+        ) : (
+          <View style={{ width: 112, height: 112, borderRadius: 56, backgroundColor: colors.card, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="camera-outline" size={28} color={colors.muted} />
+            <Text style={[type.tiny, { marginTop: 4 }]}>Add photo</Text>
+          </View>
+        )}
+        <View style={{ position: 'absolute', right: 2, bottom: 2, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={currentPhoto ? 'create-outline' : 'add'} size={17} color={colors.white} />
+        </View>
+      </PressableScale>
       <Field label="Name *" value={f.name} onChangeText={set('name')} />
       <Field label="Tag / ear-tag number" value={f.tagNumber} onChangeText={set('tagNumber')} />
       <Chips label="Species" options={SPECIES} value={species} onChange={setSpecies} />
@@ -170,25 +197,28 @@ export function AnimalFormScreen({ route, navigation }: ScreenProps<'AnimalForm'
 
 // ------------------------------------------------------------------ Weight
 export function AddWeightScreen({ route, navigation }: ScreenProps<'AddWeight'>) {
-  const { animalId } = route.params;
-  const [kg, setKg] = useState('');
-  const [bcs, setBcs] = useState('');
-  const [note, setNote] = useState('');
-  const [method, setMethod] = useState<'SCALE' | 'TAPE' | 'ESTIMATE'>('SCALE');
-  const [at, setAt] = useState<Date | null>(new Date());
+  const { animalId, record } = route.params;
+  const [kg, setKg] = useState(record ? String(record.weightKg) : '');
+  const [bcs, setBcs] = useState(record?.bodyConditionScore != null ? String(record.bodyConditionScore) : '');
+  const [note, setNote] = useState(record?.note || '');
+  const [method, setMethod] = useState<'SCALE' | 'TAPE' | 'ESTIMATE'>(record?.method || 'SCALE');
+  const [at, setAt] = useState<Date | null>(record ? new Date(record.recordedAt) : new Date());
   const save = useSave(
-    () => weightsApi.add(animalId, { weightKg: num(kg), method, bodyConditionScore: num(bcs), note: str(note), recordedAt: (at || new Date()).toISOString() }),
+    () => {
+      const body = { weightKg: num(kg), method, bodyConditionScore: num(bcs), note: str(note), recordedAt: (at || new Date()).toISOString() };
+      return record ? weightsApi.update(animalId, record.id, body) : weightsApi.add(animalId, body);
+    },
     () => navigation.goBack(),
   );
   return (
     <Screen>
-      <FormHeader onBack={() => navigation.goBack()} title={'Record\n**weight**'} />
-      <Field label="Weight (kg) *" value={kg} onChangeText={setKg} keyboardType="decimal-pad" autoFocus />
+      <FormHeader onBack={() => navigation.goBack()} title={record ? 'Edit\n**weight**' : 'Record\n**weight**'} />
+      <Field label="Weight (kg) *" value={kg} onChangeText={setKg} keyboardType="decimal-pad" autoFocus={!record} />
       <Chips label="Method" options={['SCALE', 'TAPE', 'ESTIMATE'] as const} value={method} onChange={setMethod} />
       <DateField label="Date" value={at} onChange={setAt} mode="datetime" />
       <Field label="Body condition score (1-9, optional)" value={bcs} onChangeText={setBcs} keyboardType="decimal-pad" />
       <Field label="Note" value={note} onChangeText={setNote} />
-      <Button title="Save weight" onPress={() => (num(kg) ? save.mutate() : Alert.alert('Enter a weight'))} loading={save.isPending} />
+      <Button title={record ? 'Save changes' : 'Save weight'} onPress={() => (num(kg) ? save.mutate() : Alert.alert('Enter a weight'))} loading={save.isPending} />
     </Screen>
   );
 }
@@ -196,26 +226,34 @@ export function AddWeightScreen({ route, navigation }: ScreenProps<'AddWeight'>)
 // ------------------------------------------------------------------ Health
 const HEALTH_TYPES: HealthType[] = ['CHECKUP', 'ILLNESS', 'INJURY', 'VACCINATION', 'DEWORMING', 'SURGERY', 'LAB_TEST', 'OTHER'];
 export function AddHealthScreen({ route, navigation }: ScreenProps<'AddHealth'>) {
-  const { animalId } = route.params;
-  const [t, setT] = useState<HealthType>('CHECKUP');
-  const [severity, setSeverity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | null>(null);
-  const [f, setF] = useState({ title: '', symptoms: '', diagnosis: '', treatment: '', temperatureC: '', heartRateBpm: '', respiratoryRate: '', vetName: '', cost: '' });
-  const [at, setAt] = useState<Date | null>(new Date());
-  const [nextDue, setNextDue] = useState<Date | null>(null);
-  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const { animalId, record } = route.params;
+  const { user } = useAuth();
+  const [t, setT] = useState<HealthType>(record?.type || 'CHECKUP');
+  const [severity, setSeverity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' | null>(record?.severity ?? null);
+  const v = (x: string | number | null | undefined) => (x == null ? '' : String(x));
+  const [f, setF] = useState({
+    title: record?.title || '', symptoms: v(record?.symptoms), diagnosis: v(record?.diagnosis), treatment: v(record?.treatment),
+    temperatureC: v(record?.temperatureC), heartRateBpm: v(record?.heartRateBpm), respiratoryRate: v(record?.respiratoryRate),
+    vetName: v(record?.vetName), cost: v(record?.cost),
+  });
+  const [at, setAt] = useState<Date | null>(record ? new Date(record.recordedAt) : new Date());
+  const [nextDue, setNextDue] = useState<Date | null>(record?.nextDueDate ? new Date(record.nextDueDate) : null);
+  const set = (k: keyof typeof f) => (val: string) => setF((x) => ({ ...x, [k]: val }));
   const save = useSave(
-    () =>
-      healthApi.add(animalId, {
+    () => {
+      const body = {
         type: t, title: f.title.trim() || titleCase(t), severity, symptoms: str(f.symptoms), diagnosis: str(f.diagnosis),
         treatment: str(f.treatment), temperatureC: num(f.temperatureC), heartRateBpm: num(f.heartRateBpm),
         respiratoryRate: num(f.respiratoryRate), vetName: str(f.vetName), cost: num(f.cost),
         recordedAt: (at || new Date()).toISOString(), nextDueDate: nextDue?.toISOString() ?? null,
-      }),
+      };
+      return record ? healthApi.update(animalId, record.id, body) : healthApi.add(animalId, body);
+    },
     () => navigation.goBack(),
   );
   return (
     <Screen>
-      <FormHeader onBack={() => navigation.goBack()} title={'New **health**\nrecord'} />
+      <FormHeader onBack={() => navigation.goBack()} title={record ? 'Edit **health**\nrecord' : 'New **health**\nrecord'} />
       <Chips label="Type" options={HEALTH_TYPES} value={t} onChange={setT} />
       <Field label="Title" placeholder={titleCase(t)} value={f.title} onChangeText={set('title')} />
       <DateField label="Date" value={at} onChange={setAt} mode="datetime" />
@@ -235,9 +273,12 @@ export function AddHealthScreen({ route, navigation }: ScreenProps<'AddHealth'>)
         </View>
       </Section>
       <Field label="Vet name" value={f.vetName} onChangeText={set('vetName')} />
-      <Field label="Cost" value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" />
+      <Field label={`Cost (${user?.currency || 'USD'})`} value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" placeholder="optional" />
+      <Text style={[type.tiny, { marginTop: -spacing.sm, marginBottom: spacing.md }]}>
+        A cost is added to Farm → Expenses as {t === 'VACCINATION' || t === 'DEWORMING' ? 'Medicine' : 'Vet'} for this animal.
+      </Text>
       <DateField label="Next due / follow-up (creates a reminder)" value={nextDue} onChange={setNextDue} optional />
-      <Button title="Save record" onPress={() => save.mutate()} loading={save.isPending} />
+      <Button title={record ? 'Save changes' : 'Save record'} onPress={() => save.mutate()} loading={save.isPending} />
     </Screen>
   );
 }
@@ -249,32 +290,41 @@ const INTERVALS = ['6', '8', '12', '24', '48', '168'] as const;
 const INTERVAL_LABELS = { '6': 'every 6h', '8': 'every 8h', '12': 'twice a day', '24': 'daily', '48': 'every 2 days', '168': 'weekly' };
 
 export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedication'>) {
-  const { animalId } = route.params;
-  const [f, setF] = useState({ name: '', dosage: '', purpose: '', totalDoses: '5', withdrawalDays: '', prescribedBy: '', instructions: '', customInterval: '' });
-  const [routeType, setRouteType] = useState<MedRoute>('ORAL');
-  const [interval, setInterval] = useState<(typeof INTERVALS)[number] | null>('24');
-  const [start, setStart] = useState<Date | null>(new Date());
-  const [alerts, setAlerts] = useState(true);
-  const [stockItem, setStockItem] = useState<number | null>(null);
-  const [doseAmount, setDoseAmount] = useState('');
+  const { animalId, medication: med } = route.params;
+  const { user } = useAuth();
+  const v = (x: string | number | null | undefined) => (x == null ? '' : String(x));
+  const presetInterval = med ? (INTERVALS as readonly string[]).includes(String(med.intervalHours)) ? (String(med.intervalHours) as (typeof INTERVALS)[number]) : null : '24';
+  const [f, setF] = useState({
+    name: med?.name || '', dosage: med?.dosage || '', purpose: v(med?.purpose), totalDoses: med ? v(med.totalDoses) : '5',
+    withdrawalDays: v(med?.withdrawalDays), prescribedBy: v(med?.prescribedBy), instructions: v(med?.instructions),
+    customInterval: med && !presetInterval ? String(med.intervalHours) : '', cost: v(med?.cost),
+  });
+  const [routeType, setRouteType] = useState<MedRoute>(med?.route || 'ORAL');
+  const [interval, setInterval] = useState<(typeof INTERVALS)[number] | null>(presetInterval);
+  const [start, setStart] = useState<Date | null>(med ? new Date(med.startAt) : new Date());
+  const [alerts, setAlerts] = useState(med?.alertsEnabled ?? true);
+  const [stockItem, setStockItem] = useState<number | null>(med?.inventoryItemId ?? null);
+  const [doseAmount, setDoseAmount] = useState(v(med?.doseAmount));
   const animalQ = useQuery({ queryKey: ['animal', animalId], queryFn: () => animalsApi.get(animalId) });
-  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const set = (k: keyof typeof f) => (val: string) => setF((x) => ({ ...x, [k]: val }));
   const save = useSave(
     async () => {
-      await medsApi.add(animalId, {
-        ...(stockItem && { inventoryItemId: stockItem, doseAmount: num(doseAmount) }),
+      const body = {
+        ...(stockItem ? { inventoryItemId: stockItem, doseAmount: num(doseAmount) } : { inventoryItemId: null }),
         name: f.name.trim(), dosage: f.dosage.trim(), route: routeType, purpose: str(f.purpose),
         intervalHours: interval ? Number(interval) : num(f.customInterval), startAt: (start || new Date()).toISOString(),
         totalDoses: num(f.totalDoses), withdrawalDays: num(f.withdrawalDays), prescribedBy: str(f.prescribedBy),
-        instructions: str(f.instructions), alertsEnabled: alerts,
-      });
+        instructions: str(f.instructions), alertsEnabled: alerts, cost: stockItem ? null : num(f.cost),
+      };
+      if (med) await medsApi.update(animalId, med.id, body);
+      else await medsApi.add(animalId, body);
       await syncDoseAlerts().catch(() => {});
     },
     () => navigation.goBack(),
   );
   return (
     <Screen>
-      <FormHeader onBack={() => navigation.goBack()} title={'Start a\n**medicine** course'} />
+      <FormHeader onBack={() => navigation.goBack()} title={med ? 'Edit\n**medicine**' : 'Start a\n**medicine** course'} />
       <Field label="Medicine name *" value={f.name} onChangeText={set('name')} placeholder="e.g. Oxytetracycline LA" />
       <Field label="Dose *" value={f.dosage} onChangeText={set('dosage')} placeholder="e.g. 10 ml or 20 mg/kg" />
       <Chips label="Route" options={ROUTES} value={routeType} onChange={setRouteType} labels={ROUTE_LABELS} />
@@ -283,14 +333,21 @@ export function AddMedicationScreen({ route, navigation }: ScreenProps<'AddMedic
       <Button small variant="ghost" title={interval ? 'Custom interval' : 'Use presets'} onPress={() => setInterval(interval ? null : '24')} style={{ alignSelf: 'flex-start', marginBottom: spacing.md }} />
       <DateField label="First dose" value={start} onChange={setStart} mode="datetime" />
       <Field label="Number of doses (leave empty for ongoing)" value={f.totalDoses} onChangeText={set('totalDoses')} keyboardType="number-pad" />
+      {med ? <Text style={[type.tiny, { marginTop: -spacing.sm, marginBottom: spacing.md }]}>Changing the schedule re-plans the doses that haven't been given yet.</Text> : null}
       <Field label="Purpose" value={f.purpose} onChangeText={set('purpose')} />
       <Field label="Meat/milk withdrawal (days)" value={f.withdrawalDays} onChangeText={set('withdrawalDays')} keyboardType="number-pad" />
       <Field label="Prescribed by" value={f.prescribedBy} onChangeText={set('prescribedBy')} />
       <Field label="Instructions" value={f.instructions} onChangeText={set('instructions')} multiline />
       <StockPicker ownerId={animalQ.data?.animal.ownerId} itemId={stockItem} onItem={setStockItem} amount={doseAmount} onAmount={setDoseAmount} doses={num(f.totalDoses) ?? undefined} />
+      {!stockItem ? (
+        <>
+          <Field label={`Cost of the course (${user?.currency || 'USD'})`} value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" placeholder="optional" />
+          <Text style={[type.tiny, { marginTop: -spacing.sm, marginBottom: spacing.md }]}>Added to Farm → Expenses as Medicine. Medicine from stock was counted when you bought it.</Text>
+        </>
+      ) : null}
       <Toggle icon="notifications-outline" label="Dose alerts" value={alerts} onChange={setAlerts} />
       <Button
-        title="Start course"
+        title={med ? 'Save changes' : 'Start course'}
         loading={save.isPending}
         onPress={() => (f.name.trim() && f.dosage.trim() ? save.mutate() : Alert.alert('Name and dose are required'))}
       />
@@ -324,7 +381,11 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
 
   return (
     <Screen refreshing={q.isRefetching} onRefresh={q.refetch}>
-      <BackBar onBack={() => navigation.goBack()} title="Medicine" />
+      <BackBar
+        onBack={() => navigation.goBack()}
+        title="Medicine"
+        right={canEdit ? <IconButton icon="create-outline" onPress={() => navigation.navigate('AddMedication', { animalId, medication: m })} accessibilityLabel="Edit medicine" /> : undefined}
+      />
       <Card tone="lavender" index={0}>
         <View style={styles.rowBetween}>
           <View style={styles.rowCenter}>
@@ -399,26 +460,57 @@ export function MedicationDetailScreen({ route, navigation }: ScreenProps<'Medic
 
 // ------------------------------------------------------------------ Reproduction
 const EVENTS: ReproEvent[] = ['HEAT', 'INSEMINATION', 'NATURAL_MATING', 'PREGNANCY_CHECK', 'BIRTH', 'ABORTION', 'DRY_OFF', 'OTHER'];
+type NewbornDraft = { key: number; name: string; tagNumber: string; gender: 'FEMALE' | 'MALE' | 'UNKNOWN'; weightKg: string };
+const YOUNG: Partial<Record<Species, string>> = { COW: 'calf', BUFFALO: 'calf', GOAT: 'kid', SHEEP: 'lamb', CAMEL: 'calf', HORSE: 'foal', DONKEY: 'foal', DOG: 'puppy', CAT: 'kitten', RABBIT: 'kit' };
+
 export function AddReproductionScreen({ route, navigation }: ScreenProps<'AddReproduction'>) {
-  const { animalId } = route.params;
-  const [ev, setEv] = useState<ReproEvent>('HEAT');
-  const [date, setDate] = useState<Date | null>(new Date());
-  const [due, setDue] = useState<Date | null>(null);
-  const [result, setResult] = useState<'POSITIVE' | 'NEGATIVE' | 'UNCERTAIN' | null>(null);
-  const [f, setF] = useState({ sireInfo: '', offspringCount: '', complications: '', notes: '' });
-  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }));
+  const { animalId, record } = route.params;
+  const [ev, setEv] = useState<ReproEvent>(record?.eventType || 'HEAT');
+  const [date, setDate] = useState<Date | null>(record ? new Date(record.eventDate) : new Date());
+  const [due, setDue] = useState<Date | null>(record?.expectedDueDate ? new Date(record.expectedDueDate) : null);
+  const [result, setResult] = useState<'POSITIVE' | 'NEGATIVE' | 'UNCERTAIN' | null>(record?.pregnancyResult ?? null);
+  const v = (x: string | number | null | undefined) => (x == null ? '' : String(x));
+  const [f, setF] = useState({ sireInfo: v(record?.sireInfo), offspringCount: v(record?.offspringCount), complications: v(record?.complications), notes: v(record?.notes) });
+  const set = (k: keyof typeof f) => (val: string) => setF((x) => ({ ...x, [k]: val }));
+  // Newborns to register as animals (new births only).
+  const mother = useQuery({ queryKey: ['animal', animalId], queryFn: () => animalsApi.get(animalId) });
+  const dam = mother.data?.animal;
+  const young = (dam && YOUNG[dam.species]) || 'baby';
+  const [kids, setKids] = useState<NewbornDraft[]>([]);
+  const [sireId, setSireId] = useState<number | null>(null);
+  const males = useQuery({
+    queryKey: ['animals', 'males', dam?.species],
+    queryFn: () => animalsApi.list({ status: 'ACTIVE', species: dam!.species }),
+    enabled: !!dam && ev === 'BIRTH' && !record,
+  });
+  const sires = (males.data?.items || []).filter((a) => a.gender === 'MALE' && a.ownerId === dam?.ownerId);
+  const addKid = () =>
+    setKids((k) => [...k, { key: Date.now(), name: `${dam?.name || 'New'} ${young} ${k.length + 1}`, tagNumber: '', gender: 'FEMALE', weightKg: '' }]);
+  const setKid = (key: number, patch: Partial<NewbornDraft>) => setKids((k) => k.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+
   const save = useSave(
-    () =>
-      reproductionApi.add(animalId, {
+    async () => {
+      const body = {
         eventType: ev, eventDate: (date || new Date()).toISOString(), sireInfo: str(f.sireInfo),
         pregnancyResult: ev === 'PREGNANCY_CHECK' ? result : null, expectedDueDate: due?.toISOString() ?? null,
         offspringCount: ev === 'BIRTH' ? num(f.offspringCount) : null, complications: str(f.complications), notes: str(f.notes),
-      }),
+      };
+      if (record) return reproductionApi.update(animalId, record.id, body);
+      const res = await reproductionApi.add(animalId, {
+        ...body,
+        ...(ev === 'BIRTH' && {
+          sireId,
+          offspring: kids.filter((k) => k.name.trim()).map((k) => ({ name: k.name.trim(), tagNumber: str(k.tagNumber), gender: k.gender, weightKg: num(k.weightKg) })),
+        }),
+      });
+      if (res.offspring?.length) Alert.alert('Newborns added', `${res.offspring.map((a) => a.name).join(', ')} ${res.offspring.length === 1 ? 'is' : 'are'} now in your animals.`);
+      return res;
+    },
     () => navigation.goBack(),
   );
   return (
     <Screen>
-      <FormHeader onBack={() => navigation.goBack()} title={'Record a\n**breeding** event'} />
+      <FormHeader onBack={() => navigation.goBack()} title={record ? 'Edit\n**breeding** event' : 'Record a\n**breeding** event'} />
       <Chips label="Event" options={EVENTS} value={ev} onChange={setEv} />
       <DateField label="Date" value={date} onChange={setDate} mode="datetime" />
       {['INSEMINATION', 'NATURAL_MATING'].includes(ev) ? (
@@ -433,33 +525,69 @@ export function AddReproductionScreen({ route, navigation }: ScreenProps<'AddRep
           {result === 'POSITIVE' ? <DateField label="Expected due date (optional)" value={due} onChange={setDue} optional /> : null}
         </>
       ) : null}
-      {ev === 'BIRTH' ? <Field label="Number of offspring" value={f.offspringCount} onChangeText={set('offspringCount')} keyboardType="number-pad" /> : null}
+      {ev === 'BIRTH' && record ? <Field label="Number of offspring" value={f.offspringCount} onChangeText={set('offspringCount')} keyboardType="number-pad" /> : null}
+      {ev === 'BIRTH' && !record ? (
+        <Section title={`Newborn ${young}s`}>
+          <Text style={[type.small, { marginBottom: spacing.md }]}>
+            Each {young} is added to your animals with {dam?.name || 'the mother'} as its mother, the same breed, and today's date as its birthday.
+          </Text>
+          {kids.map((k, i) => (
+            <Card key={k.key} tone={i % 2 ? 'sky' : 'lime'}>
+              <View style={styles.rowBetween}>
+                <Text style={type.h3}>{titleCase(young)} {i + 1}</Text>
+                <Button small variant="ghost" icon="close" title="Remove" onPress={() => setKids((all) => all.filter((x) => x.key !== k.key))} />
+              </View>
+              <Field label="Name" value={k.name} onChangeText={(t) => setKid(k.key, { name: t })} />
+              <Chips options={['FEMALE', 'MALE', 'UNKNOWN'] as const} value={k.gender} onChange={(g) => setKid(k.key, { gender: g })} />
+              <View style={[styles.row, { gap: spacing.sm }]}>
+                <View style={{ flex: 1 }}><Field label="Tag (optional)" value={k.tagNumber} onChangeText={(t) => setKid(k.key, { tagNumber: t })} /></View>
+                <View style={{ flex: 1 }}><Field label="Birth weight kg" value={k.weightKg} onChangeText={(t) => setKid(k.key, { weightKg: t })} keyboardType="decimal-pad" /></View>
+              </View>
+            </Card>
+          ))}
+          <Button variant="outline" icon="add" title={`Add a ${young}`} onPress={addKid} style={{ marginBottom: spacing.md }} />
+          {sires.length ? (
+            <Chips
+              label="Father (optional)"
+              options={['0', ...sires.map((a) => String(a.id))]}
+              labels={{ 0: 'Not on this farm', ...Object.fromEntries(sires.map((a) => [String(a.id), a.name])) }}
+              value={String(sireId ?? 0)}
+              onChange={(val) => setSireId(Number(val) || null)}
+            />
+          ) : null}
+          {!sireId ? <Field label="Sire (if not on the farm)" value={f.sireInfo} onChangeText={set('sireInfo')} /> : null}
+          {!kids.length ? <Field label="Number born (if you don't add them as animals)" value={f.offspringCount} onChangeText={set('offspringCount')} keyboardType="number-pad" /> : null}
+        </Section>
+      ) : null}
       {['BIRTH', 'ABORTION'].includes(ev) ? <Field label="Complications" value={f.complications} onChangeText={set('complications')} multiline /> : null}
       <Field label="Notes" value={f.notes} onChangeText={set('notes')} multiline />
-      <Button title="Save event" onPress={() => save.mutate()} loading={save.isPending} />
+      <Button title={record ? 'Save changes' : ev === 'BIRTH' && kids.length ? `Save birth and add ${kids.length} ${young}${kids.length > 1 ? 's' : ''}` : 'Save event'} onPress={() => save.mutate()} loading={save.isPending} />
     </Screen>
   );
 }
 
 // ------------------------------------------------------------------ Note / feeding
 export function AddNoteScreen({ route, navigation }: ScreenProps<'AddNote'>) {
-  const { animalId } = route.params;
-  const [kind, setKind] = useState<'NOTE' | 'FEEDING'>('NOTE');
-  const [title, setTitle] = useState('');
-  const [desc, setDesc] = useState('');
-  const [at, setAt] = useState<Date | null>(new Date());
+  const { animalId, activity } = route.params;
+  const [kind, setKind] = useState<'NOTE' | 'FEEDING'>(activity?.type === 'FEEDING' ? 'FEEDING' : 'NOTE');
+  const [title, setTitle] = useState(activity?.title || '');
+  const [desc, setDesc] = useState(activity?.description || '');
+  const [at, setAt] = useState<Date | null>(activity ? new Date(activity.occurredAt) : new Date());
   const save = useSave(
-    () => animalsApi.addNote(animalId, { type: kind, title: title.trim(), description: str(desc), occurredAt: (at || new Date()).toISOString() }),
+    () => {
+      const body = { type: kind, title: title.trim(), description: str(desc), occurredAt: (at || new Date()).toISOString() };
+      return activity ? animalsApi.updateNote(animalId, activity.id, body) : animalsApi.addNote(animalId, body);
+    },
     () => navigation.goBack(),
   );
   return (
     <Screen>
-      <FormHeader onBack={() => navigation.goBack()} title={'Add to the\n**timeline**'} />
+      <FormHeader onBack={() => navigation.goBack()} title={activity ? 'Edit\n**timeline** entry' : 'Add to the\n**timeline**'} />
       <Chips options={['NOTE', 'FEEDING'] as const} value={kind} onChange={setKind} />
       <Field label="Title *" value={title} onChangeText={setTitle} placeholder={kind === 'FEEDING' ? 'e.g. Switched to silage + 2 kg concentrate' : 'e.g. Moved to north paddock'} />
       <Field label="Details" value={desc} onChangeText={setDesc} multiline />
       <DateField label="When" value={at} onChange={setAt} mode="datetime" />
-      <Button title="Add to timeline" onPress={() => (title.trim() ? save.mutate() : Alert.alert('Title is required'))} loading={save.isPending} />
+      <Button title={activity ? 'Save changes' : 'Add to timeline'} onPress={() => (title.trim() ? save.mutate() : Alert.alert('Title is required'))} loading={save.isPending} />
     </Screen>
   );
 }

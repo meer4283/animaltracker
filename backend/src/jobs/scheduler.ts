@@ -4,6 +4,7 @@
  * Hourly: top up open-ended medication courses, complete finished courses,
  * and re-enqueue AI reports stuck in QUEUED (e.g. broker was down).
  */
+import { processRecurringExpenses } from '../services/recurring';
 import cron from 'node-cron';
 import env from '../config/env';
 import logger from '../lib/logger';
@@ -147,7 +148,7 @@ function guard(name: string, fn: () => Promise<number>) {
 
 function startScheduler() {
   const everyMinute = guard('minute', async () => (await sendDueDoseAlerts()) + (await markMissedDoses()) + (await sendDueReminders()));
-  const hourly = guard('hourly', async () => (await extendOpenEndedCourses()) + (await completeFinishedCourses()) + (await requeueStaleReports()) + (await sendExpiryAlerts()));
+  const hourly = guard('hourly', async () => (await extendOpenEndedCourses()) + (await completeFinishedCourses()) + (await requeueStaleReports()) + (await sendExpiryAlerts()) + (await processRecurringExpenses()));
   const weather = guard('weather', sendWeatherAlerts);
   const tasks = [cron.schedule('* * * * *', everyMinute), cron.schedule('7 * * * *', hourly), cron.schedule('20 */3 * * *', weather)];
   everyMinute();

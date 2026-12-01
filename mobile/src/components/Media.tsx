@@ -3,7 +3,7 @@
  * expense slips (images in the viewer, PDFs in the system viewer).
  */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, StatusBar, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Modal, PermissionsAndroid, Platform, Pressable, StatusBar, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Video from 'react-native-video';
 import { launchCamera, launchImageLibrary, type Asset, type ImagePickerResponse } from 'react-native-image-picker';
@@ -35,35 +35,76 @@ function toPicked(asset: Asset): Picked | null {
   return { file: { uri: asset.uri, type, name }, isVideo, durationSec: isVideo ? asset.duration ?? undefined : undefined };
 }
 
+const openSettings = () => Linking.openSettings().catch(() => {});
+
 function handle(res: ImagePickerResponse): Picked | null {
   if (res.didCancel) return null;
+  if (res.errorCode === 'camera_unavailable') {
+    Alert.alert('No camera', 'This device has no camera available. Choose a photo from the library instead.');
+    return null;
+  }
+  if (res.errorCode === 'permission') {
+    Alert.alert('Permission needed', 'Allow camera and photo access for Animal Tracker in Settings.', [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Open Settings', onPress: openSettings },
+    ]);
+    return null;
+  }
   if (res.errorCode) {
-    Alert.alert(
-      res.errorCode === 'permission' ? 'Permission needed' : 'Could not open',
-      res.errorCode === 'permission' ? 'Allow camera / photo access in Settings to attach files.' : res.errorMessage || 'Try again.',
-    );
+    Alert.alert('Could not open', res.errorMessage || 'Try again.');
     return null;
   }
   const a = res.assets?.[0];
   return a ? toPicked(a) : null;
 }
 
+/**
+ * Android: the app declares CAMERA in its manifest, so Android requires asking
+ * for it before the camera can open (the picker library doesn't ask itself).
+ */
+async function cameraAllowed(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true; // iOS asks on first use
+  const perm = PermissionsAndroid.PERMISSIONS.CAMERA;
+  if (await PermissionsAndroid.check(perm)) return true;
+  const res = await PermissionsAndroid.request(perm, {
+    title: 'Camera',
+    message: 'Allow the camera to take photos and videos of your animals, stock and receipts.',
+    buttonPositive: 'Allow',
+    buttonNegative: 'Not now',
+  });
+  if (res === PermissionsAndroid.RESULTS.GRANTED) return true;
+  if (res === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    Alert.alert('Camera is off', 'Turn on the camera for Animal Tracker in Settings.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Open Settings', onPress: openSettings },
+    ]);
+  }
+  return false;
+}
+
 /** Open the camera or library. Videos are capped at 2 minutes from the camera. */
 export async function pickMedia(source: 'camera' | 'library', kind: PickKind = 'photo'): Promise<Picked | null> {
   const common = { quality: 0.8 as const, maxWidth: 1600, maxHeight: 1600, videoQuality: 'medium' as const, formatAsMp4: true };
   if (source === 'camera') {
+    if (!(await cameraAllowed())) return null;
     return handle(await launchCamera({ ...common, mediaType: kind === 'mixed' ? 'photo' : kind, durationLimit: 120, saveToPhotos: false }));
   }
   return handle(await launchImageLibrary({ ...common, mediaType: kind, selectionLimit: 1 }));
 }
+
+/**
+ * iOS can't show the picker while the alert that asked "Camera or library?" is
+ * still closing: it silently does nothing. Wait for the alert to finish first.
+ */
+const afterAlert = (fn: () => void) => setTimeout(fn, Platform.OS === 'ios' ? 500 : 0);
 
 /** Ask "Camera / Library" and return the picked file. */
 export function askForMedia(title: string, kind: PickKind = 'photo', extra: { text: string; onPress: () => void; destructive?: boolean }[] = []) {
   return new Promise<Picked | null>((resolve) => {
     const isVid = kind === 'video';
     Alert.alert(title, undefined, [
-      { text: isVid ? 'Record video' : 'Take photo', onPress: () => pickMedia('camera', kind).then(resolve) },
-      { text: 'Choose from library', onPress: () => pickMedia('library', kind).then(resolve) },
+      { text: isVid ? 'Record video' : 'Take photo', onPress: () => afterAlert(() => pickMedia('camera', kind).then(resolve)) },
+      { text: 'Choose from library', onPress: () => afterAlert(() => pickMedia('library', kind).then(resolve)) },
       ...extra.map((e) => ({ text: e.text, style: e.destructive ? ('destructive' as const) : ('default' as const), onPress: () => { e.onPress(); resolve(null); } })),
       { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
     ]);

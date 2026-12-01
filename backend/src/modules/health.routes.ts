@@ -5,6 +5,7 @@ import { ah, notFound } from '../lib/errors';
 import { validate } from '../middleware/validate';
 import { publishEvent } from '../lib/rabbitmq';
 import { logActivity, removeActivitiesFor } from '../services/activity';
+import { removeLinkedExpense, syncLinkedExpense } from '../services/linkedExpense';
 import { z, id, date, optStr, optNum, pagination, pageArgs, pageMeta } from './common';
 
 // Mounted at /api/animals/:animalId/health
@@ -26,6 +27,22 @@ const body = z.object({
   nextDueDate: date.nullable().optional(),
   recordedAt: date.default(() => new Date()),
 });
+
+/** The record's cost is a VET expense (MEDICINE for vaccines and dewormers) on the farm's books. */
+function syncCost(record: HealthRecord, animal: Pick<Animal, 'id' | 'name' | 'ownerId'>, userId: number) {
+  return syncLinkedExpense({
+    sourceType: 'health_record',
+    sourceId: record.id,
+    ownerId: animal.ownerId,
+    amount: record.cost == null ? null : Number(record.cost),
+    category: record.type === 'VACCINATION' || record.type === 'DEWORMING' ? 'MEDICINE' : 'VET',
+    description: `${record.title}: ${animal.name}`,
+    spentAt: record.recordedAt,
+    vendor: record.vetName,
+    animalId: animal.id,
+    userId,
+  });
+}
 
 const reminderTypeFor = (t: HealthRecordType): ReminderType => (t === 'VACCINATION' ? 'VACCINATION' : t === 'DEWORMING' ? 'DEWORMING' : 'VET_VISIT');
 
@@ -90,6 +107,7 @@ router.post(
   ah(async (req, res) => {
     const record = await prisma.healthRecord.create({ data: { ...req.body, animalId: req.animal.id, recordedBy: req.user.id } });
     await upsertFollowUpReminder(record, req.animal, req.user.id);
+    await syncCost(record, req.animal, req.user.id);
     await logActivity({
       animalId: req.animal.id,
       userId: req.user.id,
@@ -114,6 +132,12 @@ router.patch(
     if (!existing) throw notFound('Health record');
     const record = await prisma.healthRecord.update({ where: { id: existing.id }, data: req.body });
     if ('nextDueDate' in req.body) await upsertFollowUpReminder(record, req.animal, req.user.id);
+    await syncCost(record, req.animal, req.user.id);
+    // Keep the timeline entry in step with the edit.
+    await prisma.activity.updateMany({
+      where: { refType: 'health_record', refId: record.id },
+      data: { title: record.title, occurredAt: record.recordedAt },
+    });
     res.json({ record });
   }),
 );
@@ -126,6 +150,7 @@ router.delete(
     if (!count) throw notFound('Health record');
     await removeActivitiesFor('health_record', req.params.recordId);
     await prisma.reminder.deleteMany({ where: { refType: 'health_record', refId: req.params.recordId } });
+    await removeLinkedExpense('health_record', req.params.recordId);
     res.status(204).end();
   }),
 );

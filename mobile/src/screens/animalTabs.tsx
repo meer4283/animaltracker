@@ -32,6 +32,24 @@ function Row({ label, value }: { label: string; value?: string | null }) {
   );
 }
 
+/** Edit (pencil) and delete (bin) buttons on a record. */
+function RecordActions({ onEdit, onDelete, style }: { onEdit?: () => void; onDelete?: () => void; style?: object }) {
+  return (
+    <View style={[styles.rowCenter, { gap: spacing.md }, style]}>
+      {onEdit ? (
+        <PressableScale onPress={onEdit} accessibilityLabel="Edit" style={{ padding: 4 }}>
+          <Icon name="create-outline" size={19} color={colors.muted} />
+        </PressableScale>
+      ) : null}
+      {onDelete ? (
+        <PressableScale onPress={onDelete} accessibilityLabel="Delete" style={{ padding: 4 }}>
+          <Icon name="trash-outline" size={18} color={colors.muted} />
+        </PressableScale>
+      ) : null}
+    </View>
+  );
+}
+
 function QuickAction({ icon, label, onPress, index }: { icon: React.ComponentProps<typeof MIcon>['name']; label: string; onPress: () => void; index: number }) {
   return (
     <FadeIn index={index}>
@@ -150,6 +168,12 @@ export function TimelineTab({ animalId, navigation }: { animalId: number; naviga
   const items = q.data?.pages.flatMap((p) => p.items) || [];
   let lastMonth = '';
   const { can } = useAnimalAccess(animalId);
+  const qc = useQueryClient();
+  const delNote = useMutation({
+    mutationFn: (activityId: number) => animalsApi.removeNote(animalId, activityId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['timeline', animalId] }),
+    onError: (e) => Alert.alert('Could not delete', errorMessage(e)),
+  });
   return (
     <View>
       <Chips options={TIMELINE_FILTERS} value={filter} onChange={setFilter} />
@@ -176,6 +200,13 @@ export function TimelineTab({ animalId, navigation }: { animalId: number; naviga
                 <Text style={[type.h3, { marginTop: 2 }]}>{a.title}</Text>
                 {a.description ? <Text style={[type.small, { marginTop: 4, color: colors.text }]}>{a.description}</Text> : null}
                 {photoUrl ? <Image source={{ uri: mediaUri(photoUrl) }} style={{ height: 170, borderRadius: 18, marginTop: spacing.md }} /> : null}
+                {can('edit') && (a.type === 'NOTE' || a.type === 'FEEDING') ? (
+                  <RecordActions
+                    style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}
+                    onEdit={() => navigation.navigate('AddNote', { animalId, activity: a })}
+                    onDelete={() => confirmDelete('this entry', () => delNote.mutate(a.id))}
+                  />
+                ) : null}
               </Card>
             </View>
           </FadeIn>
@@ -268,9 +299,10 @@ export function WeightTab({ animal, navigation }: { animal: Animal; navigation: 
                   <Text style={type.tiny}>{fmtDate(w.recordedAt)} · {titleCase(w.method)}{w.bodyConditionScore ? ` · BCS ${w.bodyConditionScore}` : ''}</Text>
                 </View>
                 {canEdit ? (
-                  <PressableScale onPress={() => confirmDelete('this weight', () => del.mutate(w.id))}>
-                    <Icon name="trash-outline" size={18} color={colors.muted} />
-                  </PressableScale>
+                  <RecordActions
+                    onEdit={() => navigation.navigate('AddWeight', { animalId: animal.id, record: w })}
+                    onDelete={() => confirmDelete('this weight', () => del.mutate(w.id))}
+                  />
                 ) : null}
               </View>
             </Card>
@@ -311,13 +343,15 @@ export function HealthTab({ animalId, navigation }: { animalId: number; navigati
               {h.temperatureC ? <Badge text={`${h.temperatureC}°C`} color={h.temperatureC >= 40 ? colors.danger : colors.ink} light /> : null}
               {h.heartRateBpm ? <Badge text={`${h.heartRateBpm} bpm`} light /> : null}
               {h.respiratoryRate ? <Badge text={`${h.respiratoryRate}/min`} light /> : null}
-              {h.cost != null ? <Badge text={`Cost ${h.cost}`} light /> : null}
+              {h.cost != null ? <Badge text={`Cost ${h.cost} · in expenses`} light /> : null}
               {h.nextDueDate ? <Badge text={`Next ${fmtDate(h.nextDueDate)}`} color={colors.warning} light /> : null}
             </View>
             {can('edit') ? (
-              <PressableScale onPress={() => confirmDelete('this record', () => del.mutate(h.id))} style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}>
-                <Icon name="trash-outline" size={18} color={colors.muted} />
-              </PressableScale>
+              <RecordActions
+                style={{ alignSelf: 'flex-end', marginTop: spacing.sm }}
+                onEdit={() => navigation.navigate('AddHealth', { animalId, record: h })}
+                onDelete={() => confirmDelete('this record (and its cost in expenses)', () => del.mutate(h.id))}
+              />
             ) : null}
           </Card>
         ))}
@@ -426,9 +460,11 @@ export function BreedingTab({ animal, navigation }: { animal: Animal; navigation
             {r.complications ? <Text style={[type.body, { color: colors.danger }]}>Complications: {r.complications}</Text> : null}
             {r.notes ? <Text style={type.small}>{r.notes}</Text> : null}
             {canEdit ? (
-              <PressableScale onPress={() => confirmDelete('this event', () => del.mutate(r.id))} style={{ alignSelf: 'flex-end' }}>
-                <Icon name="trash-outline" size={18} color={colors.muted} />
-              </PressableScale>
+              <RecordActions
+                style={{ alignSelf: 'flex-end' }}
+                onEdit={() => navigation.navigate('AddReproduction', { animalId: animal.id, record: r })}
+                onDelete={() => confirmDelete('this event', () => del.mutate(r.id))}
+              />
             ) : null}
           </Card>
         ))}

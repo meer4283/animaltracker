@@ -10,7 +10,8 @@ import { z } from 'zod';
 import type { Animal, ExpenseCategory, InventoryItem, StockMovementType } from '@prisma/client';
 import env from '../config/env';
 import { prisma, Prisma } from '../lib/prisma';
-import { ah, badRequest, notFound, type ValidatedRequest } from '../lib/errors';
+import { ah, badRequest, conflict, notFound, type ValidatedRequest } from '../lib/errors';
+import { SOURCE_LABEL, type SourceType } from '../services/linkedExpense';
 import { validate } from '../middleware/validate';
 import { farmFile, publicUrl, removeUpload } from '../middleware/upload';
 import { resolveHerd, roleFor, can, type Permission } from '../services/access';
@@ -23,8 +24,9 @@ import { id, date, optStr, pagination, pageArgs, pageMeta } from './common';
 
 const router = express.Router();
 
-const ITEM_CATEGORIES = ['FEED', 'MEDICINE', 'DEWORMER', 'VACCINE', 'SUPPLEMENT', 'FUEL', 'EQUIPMENT', 'BEDDING', 'CLEANING', 'OTHER'] as const;
-const EXPENSE_CATEGORIES = ['FEED', 'MEDICINE', 'VET', 'FUEL', 'LABOR', 'EQUIPMENT', 'SUPPLIES', 'UTILITIES', 'TRANSPORT', 'MAINTENANCE', 'ANIMAL_PURCHASE', 'OTHER'] as const;
+const ITEM_CATEGORIES = ['FEED', 'MEDICINE', 'DEWORMER', 'VACCINE', 'SUPPLEMENT', 'FUEL', 'EQUIPMENT', 'BEDDING', 'CLEANING', 'HOUSEHOLD', 'OTHER'] as const;
+const SCOPES = ['FARM', 'HOUSE'] as const;
+const EXPENSE_CATEGORIES = ['FEED', 'MEDICINE', 'VET', 'FUEL', 'LABOR', 'EQUIPMENT', 'SUPPLIES', 'UTILITIES', 'TRANSPORT', 'MAINTENANCE', 'ANIMAL_PURCHASE', 'HOUSEHOLD', 'OTHER'] as const;
 const qty = z.coerce.number().positive().max(1e9);
 const money = z.coerce.number().min(0).max(1e10);
 const DAY = 86400000;
@@ -42,6 +44,7 @@ function itemView(i: InventoryItem, extra: Record<string, unknown> = {}) {
     ownerId: i.ownerId,
     name: i.name,
     category: i.category,
+    scope: i.scope,
     unit: i.unit,
     packLabel: i.packLabel,
     packSize: i.packSize != null ? num(i.packSize) : null,
@@ -78,18 +81,20 @@ router.get(
     query: z.object({
       ownerId: id.optional(),
       category: z.enum(ITEM_CATEGORIES).optional(),
+      scope: z.enum(SCOPES).optional(),
       q: z.string().trim().max(100).optional(),
       status: z.enum(['ACTIVE', 'LOW', 'EXPIRING', 'ARCHIVED']).default('ACTIVE'),
     }),
   }),
   ah(async (req, res) => {
     const { ownerId } = await resolveHerd(req.user, req.query.ownerId);
-    const { category, q, status } = req.query;
+    const { category, scope, q, status } = req.query;
     const items = await prisma.inventoryItem.findMany({
       where: {
         ownerId,
         archived: status === 'ARCHIVED',
         ...(category && { category }),
+        ...(scope && { scope }),
         ...(q && { name: { contains: q } }),
       },
       orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -125,6 +130,8 @@ router.get(
 const itemBody = z.object({
   name: z.string().trim().min(1).max(150),
   category: z.enum(ITEM_CATEGORIES).default('OTHER'),
+  /** Bought for the farm (animals) or for the house. */
+  scope: z.enum(SCOPES).default('FARM'),
   unit: z.string().trim().min(1).max(16),
   packLabel: optStr(32),
   packSize: z.coerce.number().positive().max(1e7).nullable().optional(),
@@ -480,22 +487,41 @@ const expenseBody = z.object({
   spentAt: date.default(() => new Date()),
   description: z.string().trim().min(1).max(255),
   vendor: optStr(120),
+  scope: z.enum(SCOPES).default('FARM'),
   animalId: id.nullable().optional(),
+  flockId: id.nullable().optional(),
   /** Team member who paid: the owner or someone on the team (default: you). */
   paidById: id.nullable().optional(),
 });
 
 const EXPENSE_INCLUDE = {
   animal: { select: { id: true, name: true } },
+  flock: { select: { id: true, name: true } },
   item: { select: { id: true, name: true } },
   creator: { select: { id: true, name: true } },
   paidBy: { select: { id: true, name: true } },
 } satisfies Prisma.ExpenseInclude;
 
-async function assertHerdAnimal(ownerId: number, animalId?: number | null) {
-  if (!animalId) return;
-  const a = await prisma.animal.findFirst({ where: { id: animalId, ownerId } });
-  if (!a) throw badRequest('That animal is not in this herd');
+async function assertHerdAnimal(ownerId: number, animalId?: number | null, flockId?: number | null) {
+  if (animalId) {
+    const a = await prisma.animal.findFirst({ where: { id: animalId, ownerId } });
+    if (!a) throw badRequest('That animal is not in this herd');
+  }
+  if (flockId) {
+    const f = await prisma.flock.findFirst({ where: { id: flockId, ownerId } });
+    if (!f) throw badRequest('That flock is not on this farm');
+  }
+}
+
+/**
+ * Costs that come from a health record, medicine course or flock are changed
+ * there, so the record and the books can't disagree. Who paid can still change.
+ */
+const LOCKED_SOURCES = new Set<string>(['health_record', 'medication', 'flock', 'flock_event']);
+function assertEditable(e: { sourceType: string | null }, fields: string[] = []) {
+  if (!e.sourceType || !LOCKED_SOURCES.has(e.sourceType)) return;
+  if (fields.length && fields.every((f) => f === 'paidById')) return;
+  throw conflict(`This cost comes from a ${SOURCE_LABEL[e.sourceType as SourceType]}. Change or delete it there.`);
 }
 
 /** People who can be marked as having paid: the owner and the team. */
@@ -530,7 +556,9 @@ router.get(
     query: pagination.extend({
       ownerId: id.optional(),
       category: z.enum(EXPENSE_CATEGORIES).optional(),
+      scope: z.enum(SCOPES).optional(),
       animalId: id.optional(),
+      flockId: id.optional(),
       paidById: id.optional(),
       from: date.optional(),
       to: date.optional(),
@@ -538,11 +566,13 @@ router.get(
   }),
   ah(async (req, res) => {
     const { ownerId } = await resolveHerd(req.user, req.query.ownerId);
-    const { category, animalId, paidById, from, to } = req.query;
+    const { category, scope, animalId, flockId, paidById, from, to } = req.query;
     const where: Prisma.ExpenseWhereInput = {
       ownerId,
       ...(category && { category }),
+      ...(scope && { scope }),
       ...(animalId && { animalId }),
+      ...(flockId && { flockId }),
       ...(paidById && { paidById }),
       ...((from || to) && { spentAt: { ...(from && { gte: from }), ...(to && { lte: to }) } }),
     };
@@ -561,7 +591,7 @@ router.post(
   ah(async (req, res) => {
     const { ownerId: o, ...data } = req.body;
     const { ownerId } = await resolveHerd(req.user, o, 'edit');
-    await assertHerdAnimal(ownerId, data.animalId);
+    await assertHerdAnimal(ownerId, data.animalId, data.flockId);
     await assertPayer(ownerId, data.paidById);
     const expense = await prisma.expense.create({
       data: { ...data, paidById: data.paidById ?? req.user.id, ownerId, currency: await currencyOf(ownerId), createdBy: req.user.id },
@@ -583,7 +613,8 @@ router.patch(
   validate({ params: z.object({ expenseId: id }), body: expenseBody.partial() }),
   ah(async (req, res) => {
     const e = await loadExpense(req);
-    await assertHerdAnimal(e.ownerId, req.body.animalId);
+    assertEditable(e, Object.keys(req.body));
+    await assertHerdAnimal(e.ownerId, req.body.animalId, req.body.flockId);
     await assertPayer(e.ownerId, req.body.paidById);
     res.json({ expense: await prisma.expense.update({ where: { id: e.id }, data: req.body, include: EXPENSE_INCLUDE }) });
   }),
@@ -594,6 +625,7 @@ router.delete(
   validate({ params: z.object({ expenseId: id }) }),
   ah(async (req, res) => {
     const e = await loadExpense(req);
+    assertEditable(e);
     // A purchase's expense: the stock stays, only the cost record goes.
     await prisma.expense.delete({ where: { id: e.id } });
     await removeUpload(e.receiptUrl);
@@ -716,7 +748,7 @@ router.get(
     const inRange = (r: { from: Date; to: Date }) => ({ gte: r.from, lt: r.to });
     const yearAgo = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 11, 1));
 
-    const [byCat, prevSum, monthlyRows, usageRows, items, recent, byPayerRows, people] = await Promise.all([
+    const [byCat, prevSum, monthlyRows, usageRows, items, recent, byPayerRows, people, byScopeRows] = await Promise.all([
       prisma.expense.groupBy({ by: ['category'], where: { ownerId, spentAt: inRange(cur) }, _sum: { amount: true } }),
       prisma.expense.aggregate({ where: { ownerId, spentAt: inRange(prev) }, _sum: { amount: true } }),
       prisma.expense.findMany({ where: { ownerId, spentAt: { gte: yearAgo } }, select: { amount: true, spentAt: true, category: true } }),
@@ -733,6 +765,7 @@ router.get(
       }),
       prisma.expense.groupBy({ by: ['paidById'], where: { ownerId, spentAt: inRange(cur) }, _sum: { amount: true }, _count: true }),
       herdPeople(ownerId),
+      prisma.expense.groupBy({ by: ['scope'], where: { ownerId, spentAt: inRange(cur) }, _sum: { amount: true } }),
     ]);
 
     const spent = r2(byCat.reduce((s, c) => s + num(c._sum.amount), 0));
@@ -782,6 +815,8 @@ router.get(
         previous,
         changePct: previous > 0 ? Math.round(((spent - previous) / previous) * 100) : null,
         usageCost: r2([...usedByItem.values()].reduce((s, v) => s + v.cost, 0)),
+        farm: r2(num(byScopeRows.find((r) => r.scope === 'FARM')?._sum.amount)),
+        house: r2(num(byScopeRows.find((r) => r.scope === 'HOUSE')?._sum.amount)),
         stockValue: r2(views.reduce((s, v) => s + v.stockValue, 0)),
       },
       byCategory: byCat.map((c) => ({ category: c.category, amount: num(c._sum.amount) })).sort((a, b) => b.amount - a.amount),

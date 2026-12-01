@@ -10,6 +10,8 @@ import { colors } from '../theme';
 import type { RootStackParamList, TabParamList } from './types';
 import TabBar from './TabBar';
 import { navigationRef } from './navigationRef';
+import { FlockDetailScreen, FlockEventScreen, FlockFormScreen } from '../screens/FlockScreens';
+import { RecurringFormScreen } from '../screens/RecurringScreens';
 import { listenForPushes, registerPush } from '../services/push';
 import { LoginScreen, OnboardingScreen, RegisterScreen } from '../screens/AuthScreens';
 import DashboardScreen from '../screens/DashboardScreen';
@@ -57,6 +59,8 @@ function PushBridge({ ready }: { ready: boolean }) {
       (t) => {
         if (!navigationRef.isReady()) return;
         if (t.animalId) navigationRef.navigate('AnimalDetail', { animalId: t.animalId });
+        else if (t.flockId) navigationRef.navigate('Flock', { flockId: t.flockId });
+        else if (t.farm) navigationRef.navigate('Tabs', { screen: 'Farm' } as never);
         else navigationRef.navigate('Alerts');
       },
       () => qc.invalidateQueries({ queryKey: ['notifications'] }),
@@ -114,6 +118,10 @@ export default function RootNavigator() {
             <Stack.Screen name="AddStock" component={AddStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
             <Stack.Screen name="AdjustStock" component={AdjustStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
             <Stack.Screen name="ExpenseForm" component={ExpenseFormScreen} />
+            <Stack.Screen name="Flock" component={FlockDetailScreen} />
+            <Stack.Screen name="FlockForm" component={FlockFormScreen} />
+            <Stack.Screen name="RecurringForm" component={RecurringFormScreen} />
+            <Stack.Screen name="FlockEvent" component={FlockEventScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
           </Stack.Navigator>
         </ProviderProvider>
       )}

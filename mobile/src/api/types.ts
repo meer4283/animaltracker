@@ -221,6 +221,8 @@ export interface Medication {
   animalId: number;
   inventoryItemId?: number | null;
   doseAmount?: number | null;
+  /** Course cost (added to expenses unless taken from stock). */
+  cost?: number | null;
   name: string;
   dosage: string;
   route: MedRoute;
@@ -552,14 +554,17 @@ export interface AnimalAssistant {
 }
 
 // ---------- Farm costs & stock ----------
-export type ItemCategory = 'FEED' | 'MEDICINE' | 'DEWORMER' | 'VACCINE' | 'SUPPLEMENT' | 'FUEL' | 'EQUIPMENT' | 'BEDDING' | 'CLEANING' | 'OTHER';
+export type ItemCategory = 'FEED' | 'MEDICINE' | 'DEWORMER' | 'VACCINE' | 'SUPPLEMENT' | 'FUEL' | 'EQUIPMENT' | 'BEDDING' | 'CLEANING' | 'HOUSEHOLD' | 'OTHER';
+/** Bought for the farm (animals) or for the house. */
+export type CostScope = 'FARM' | 'HOUSE';
 export type ExpenseCategory =
-  | 'FEED' | 'MEDICINE' | 'VET' | 'FUEL' | 'LABOR' | 'EQUIPMENT' | 'SUPPLIES' | 'UTILITIES' | 'TRANSPORT' | 'MAINTENANCE' | 'ANIMAL_PURCHASE' | 'OTHER';
+  | 'FEED' | 'MEDICINE' | 'VET' | 'FUEL' | 'LABOR' | 'EQUIPMENT' | 'SUPPLIES' | 'UTILITIES' | 'TRANSPORT' | 'MAINTENANCE' | 'ANIMAL_PURCHASE' | 'HOUSEHOLD' | 'OTHER';
 export interface InventoryItem {
   id: number;
   ownerId: number;
   name: string;
   category: ItemCategory;
+  scope: CostScope;
   unit: string;
   packLabel: string | null;
   packSize: number | null;
@@ -596,14 +601,20 @@ export interface StockMovementRow {
 export interface Expense {
   id: number;
   category: ExpenseCategory;
+  scope: CostScope;
   amount: number;
   currency: string;
   spentAt: string;
   description: string;
   vendor?: string | null;
   animalId?: number | null;
+  flockId?: number | null;
   itemId?: number | null;
+  /** Record this cost came from (edit it there): health_record, medication, flock_event, recurring_expense. */
+  sourceType?: 'health_record' | 'medication' | 'flock' | 'flock_event' | 'recurring_expense' | null;
+  sourceId?: number | null;
   animal?: { id: number; name: string } | null;
+  flock?: { id: number; name: string } | null;
   item?: { id: number; name: string } | null;
   creator?: { name: string } | null;
   /** Team member who paid (defaults to whoever recorded it). */
@@ -622,7 +633,7 @@ export interface FarmPerson {
 export interface FarmSummary {
   currency: string;
   period: { name: 'month' | 'quarter' | 'year'; from: string; to: string };
-  totals: { spent: number; previous: number; changePct: number | null; usageCost: number; stockValue: number };
+  totals: { spent: number; previous: number; changePct: number | null; usageCost: number; stockValue: number; farm: number; house: number };
   byCategory: { category: ExpenseCategory; amount: number }[];
   monthly: { month: string; total: number; byCategory: Partial<Record<ExpenseCategory, number>> }[];
   topItemsUsed: { itemId: number; name: string; unit: string; quantity: number; cost: number }[];
@@ -646,4 +657,99 @@ export interface MedStock {
   doseAmount: number;
   neededForCourse: number;
   enough: boolean;
+}
+
+// ------------------------------------------------------------------ births
+export interface Newborn {
+  name: string;
+  tagNumber?: string | null;
+  gender: Gender;
+  weightKg?: number | null;
+  color?: string | null;
+}
+
+// ------------------------------------------------------------------ flocks
+export type FlockPurpose = 'LAYERS' | 'BROILERS' | 'BREEDERS' | 'MIXED' | 'OTHER';
+export type FlockEventType = 'ADDED' | 'DIED' | 'SOLD' | 'CULLED' | 'EGGS' | 'FEED' | 'NOTE';
+export interface FlockStats {
+  birdsIn: number;
+  died: number;
+  culled: number;
+  sold: number;
+  mortalityPct: number | null;
+  deaths7d: number;
+  eggsTotal: number;
+  brokenTotal: number;
+  eggsToday: number;
+  eggs7d: number;
+  layRate7dPct: number | null;
+  feedCost30d: number;
+  salesTotal: number;
+  purchaseTotal: number;
+}
+export interface Flock {
+  id: number;
+  ownerId: number;
+  name: string;
+  species: Species;
+  birdType: string | null;
+  purpose: FlockPurpose;
+  housing: string | null;
+  startDate: string;
+  startCount: number;
+  currentCount: number;
+  ageWeeksAtStart: number | null;
+  status: 'ACTIVE' | 'CLOSED';
+  photoUrl: string | null;
+  notes: string | null;
+  createdAt: string;
+  stats?: FlockStats;
+}
+export interface FlockEvent {
+  id: number;
+  type: FlockEventType;
+  occurredAt: string;
+  count: number | null;
+  broken: number | null;
+  cause: string | null;
+  amount: number | null;
+  quantity: number | null;
+  cost: number | null;
+  note: string | null;
+  item?: { id: number; name: string; unit: string } | null;
+  creator?: { name: string } | null;
+}
+export interface FlockDetail {
+  flock: Flock;
+  stats: FlockStats;
+  events: FlockEvent[];
+  eggsDaily: { date: string; eggs: number; broken: number }[];
+  deathCauses: { cause: string; count: number }[];
+  currency: string;
+  permissions: { edit: boolean; manage: boolean };
+}
+
+// ------------------------------------------------------------------ recurring payments
+export type Frequency = 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'YEARLY';
+export interface RecurringExpense {
+  id: number;
+  ownerId: number;
+  title: string;
+  category: ExpenseCategory;
+  scope: CostScope;
+  amount: number;
+  payee: string | null;
+  paidById: number | null;
+  paidBy?: { id: number; name: string } | null;
+  frequency: Frequency;
+  nextDueDate: string;
+  remindDaysBefore: number;
+  autoRecord: boolean;
+  active: boolean;
+  lastPaidAt: string | null;
+  notes: string | null;
+  daysUntilDue: number;
+  isDue: boolean;
+  isUpcoming: boolean;
+  recentPayments: { id: number; amount: number; spentAt: string; description: string }[];
 }

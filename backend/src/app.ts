@@ -21,6 +21,8 @@ import aiRoutes from './modules/ai.routes';
 import teamRoutes from './modules/team.routes';
 import weatherRoutes from './modules/weather.routes';
 import farmRoutes from './modules/farm.routes';
+import recurringRoutes from './modules/recurring.routes';
+import flocksRoutes from './modules/flocks.routes';
 import adminRoutes from './modules/admin.routes';
 import alertsRoutes from './modules/alerts.routes';
 import exportsRoutes from './modules/exports.routes';
@@ -64,7 +66,9 @@ app.use('/api/animals/:animalId/photos', loadAnimal, photosRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/team', teamRoutes);
 app.use('/api/weather', weatherRoutes);
+app.use('/api/farm/recurring', recurringRoutes);
 app.use('/api/farm', farmRoutes);
+app.use('/api/flocks', flocksRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', alertsRoutes);
 

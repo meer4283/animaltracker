@@ -6,10 +6,11 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { animalsApi, farmApi, teamApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
-import type { Animal, Expense, ExpenseCategory, FarmPerson, ItemCategory } from '../api/types';
+import type { Animal, CostScope, Expense, ExpenseCategory, FarmPerson, ItemCategory } from '../api/types';
 import type { UploadFile } from '../api/endpoints';
 import { MediaViewer, askForMedia, isPdf, openReceipt, type ViewerItem } from '../components/Media';
 import { getApiUrl, mediaUri } from '../config';
+import { RegularPayments } from './RecurringScreens';
 import { useAuth } from '../auth/AuthContext';
 import {
   AnimalAvatar, AnimatedNumber, BackBar, Button, Card, Chips, DateField, Empty, ErrorView, FadeIn, Field, IconButton, Loading,
@@ -38,7 +39,7 @@ function useInvalidateFarm() {
 }
 
 /** Own farm + farms shared with me where I can at least view. */
-function useHerds() {
+export function useHerds() {
   const { user } = useAuth();
   const team = useQuery({ queryKey: ['team'], queryFn: teamApi.overview, staleTime: 60_000 });
   return [
@@ -192,6 +193,28 @@ function Overview({ ownerId, canEdit, onSeeStock }: { ownerId: number; canEdit: 
         </View>
       </Card>
 
+      {s.totals.house > 0 ? (
+        <FadeIn index={1}>
+          <Card>
+            <Text style={[type.small, { marginBottom: spacing.sm }]}>Farm and house this {period}</Text>
+            {[
+              { label: 'Farm / animals', value: s.totals.farm, color: '#B9DB6C' },
+              { label: 'House', value: s.totals.house, color: '#F4C6D7' },
+            ].map((p) => (
+              <View key={p.label} style={{ marginBottom: 8 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={type.body}>{p.label}</Text>
+                  <Text style={[type.h3, { fontVariant: ['tabular-nums'] }]}>{fmtMoney(p.value, cur)}</Text>
+                </View>
+                <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.soft, overflow: 'hidden', marginTop: 4 }}>
+                  <View style={{ height: 8, width: `${Math.round((p.value / Math.max(1, s.totals.spent)) * 100)}%`, backgroundColor: p.color }} />
+                </View>
+              </View>
+            ))}
+          </Card>
+        </FadeIn>
+      ) : null}
+
       {s.stock.low.length || s.stock.expiring.length ? (
         <FadeIn index={1}>
           <Card tone="peach" onPress={onSeeStock}>
@@ -298,11 +321,12 @@ function Overview({ ownerId, canEdit, onSeeStock }: { ownerId: number; canEdit: 
 function StockList({ ownerId, canEdit }: { ownerId: number; canEdit: boolean }) {
   const nav = useNavigation<Nav>();
   const [cat, setCat] = useState<ItemCategory | 'ALL'>('ALL');
+  const [scope, setScope] = useState<'ALL' | CostScope>('ALL');
   const [q, setQ] = useState('');
   const list = useQuery({ queryKey: ['farm', 'items', ownerId], queryFn: () => farmApi.items({ ownerId }) });
   const items = useMemo(
-    () => (list.data?.items || []).filter((i) => (cat === 'ALL' || i.category === cat) && (!q.trim() || i.name.toLowerCase().includes(q.trim().toLowerCase()))),
-    [list.data, cat, q],
+    () => (list.data?.items || []).filter((i) => (cat === 'ALL' || i.category === cat) && (scope === 'ALL' || i.scope === scope) && (!q.trim() || i.name.toLowerCase().includes(q.trim().toLowerCase()))),
+    [list.data, cat, q, scope],
   );
   if (list.isLoading) return <Loading />;
   if (list.error || !list.data) return <ErrorView message={errorMessage(list.error)} onRetry={list.refetch} />;
@@ -320,6 +344,9 @@ function StockList({ ownerId, canEdit }: { ownerId: number; canEdit: boolean }) 
         </View>
       </View>
       <Field label="Search stock" value={q} onChangeText={setQ} placeholder="e.g. dewormer, feed, diesel" />
+      {list.data.items.some((i) => i.scope === 'HOUSE') ? (
+        <Chips options={['ALL', 'FARM', 'HOUSE'] as const} value={scope} onChange={setScope} labels={{ ALL: 'Farm + house', FARM: 'Farm', HOUSE: 'House' }} />
+      ) : null}
       {present.length > 1 ? (
         <Chips options={['ALL', ...present.map((c) => c.key)] as (ItemCategory | 'ALL')[]} value={cat} onChange={setCat} labels={{ ALL: 'All', ...Object.fromEntries(present.map((c) => [c.key, c.label])) }} />
       ) : null}
@@ -336,11 +363,12 @@ function ExpenseList({ ownerId, canEdit }: { ownerId: number; canEdit: boolean }
   const nav = useNavigation<Nav>();
   const [cat, setCat] = useState<ExpenseCategory | 'ALL'>('ALL');
   const [payer, setPayer] = useState('ALL');
+  const [scope, setScope] = useState<'ALL' | CostScope>('ALL');
   const people = usePeople(ownerId).data || [];
   const [viewer, setViewer] = useState<ViewerItem | null>(null);
   const q = useQuery({
-    queryKey: ['farm', 'expenses', ownerId, cat, payer],
-    queryFn: () => farmApi.expenses({ ownerId, category: cat === 'ALL' ? undefined : cat, paidById: payer === 'ALL' ? undefined : Number(payer) }),
+    queryKey: ['farm', 'expenses', ownerId, cat, payer, scope],
+    queryFn: () => farmApi.expenses({ ownerId, category: cat === 'ALL' ? undefined : cat, paidById: payer === 'ALL' ? undefined : Number(payer), scope: scope === 'ALL' ? undefined : scope }),
   });
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorView message={errorMessage(q.error)} onRetry={q.refetch} />;
@@ -353,6 +381,8 @@ function ExpenseList({ ownerId, canEdit }: { ownerId: number; canEdit: boolean }
   let n = 0;
   return (
     <View>
+      <RegularPayments ownerId={ownerId} canEdit={canEdit} onPaid={() => q.refetch()} />
+      <Chips options={['ALL', 'FARM', 'HOUSE'] as const} value={scope} onChange={setScope} labels={{ ALL: 'Farm + house', FARM: 'Farm', HOUSE: 'House' }} />
       <Chips options={['ALL', ...EXPENSE_CATS.map((c) => c.key)] as (ExpenseCategory | 'ALL')[]} value={cat} onChange={setCat} labels={{ ALL: 'All', ...Object.fromEntries(EXPENSE_CATS.map((c) => [c.key, c.label])) }} />
       {people.length > 1 ? (
         <Chips options={['ALL', ...people.map((p) => String(p.id))]} value={payer} onChange={setPayer} labels={{ ALL: 'Anyone paid', ...Object.fromEntries(people.map((p) => [String(p.id), p.name])) }} />
@@ -376,7 +406,7 @@ function ExpenseList({ ownerId, canEdit }: { ownerId: number; canEdit: boolean }
                   <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: c.color, alignItems: 'center', justifyContent: 'center' }}><MIcon name={c.icon} size={18} /></View>
                   <View style={{ flex: 1, marginLeft: spacing.md }}>
                     <Text style={type.body} numberOfLines={1}>{e.description}</Text>
-                    <Text style={type.tiny} numberOfLines={1}>{fmtDate(e.spentAt)}{e.paidBy && people.length > 1 ? ` · paid by ${e.paidBy.name}` : ''}{e.vendor ? ` · ${e.vendor}` : ''}{e.animal ? ` · ${e.animal.name}` : ''}{e.item ? ' · stock' : ''}</Text>
+                    <Text style={type.tiny} numberOfLines={1}>{fmtDate(e.spentAt)}{e.scope === 'HOUSE' ? ' · house' : ''}{e.paidBy && people.length > 1 ? ` · paid by ${e.paidBy.name}` : ''}{e.vendor ? ` · ${e.vendor}` : ''}{e.animal ? ` · ${e.animal.name}` : ''}{e.flock ? ` · ${e.flock.name}` : ''}{e.item ? ' · stock' : ''}</Text>
                   </View>
                   {e.receiptUrl ? <Icon name="document-attach-outline" size={16} color={colors.muted} style={{ marginRight: 6 }} /> : null}
                   <Text style={[type.body, { fontWeight: '700', fontVariant: ['tabular-nums'] }]}>{fmtMoney(e.amount, e.currency)}</Text>
@@ -595,13 +625,14 @@ export function ItemFormScreen({ navigation, route }: ScreenProps<'ItemForm'>) {
   const [qty, setQty] = useState('');
   const [cost, setCost] = useState('');
   const [recordExpense, setRecordExpense] = useState(true);
+  const [scope, setScope] = useState<CostScope>(editing?.scope || 'FARM');
   const units = ITEM_CAT[category].units;
 
   const save = useMutation({
     mutationFn: async () => {
       if (!name.trim()) throw new Error('Name is required');
       const body: Record<string, unknown> = {
-        name: name.trim(), category, unit, packLabel: packLabel.trim() || null, packSize: num(packSize) ?? null,
+        name: name.trim(), category, scope, unit, packLabel: packLabel.trim() || null, packSize: num(packSize) ?? null,
         lowStockThreshold: num(threshold) ?? null, expiryDate: expiry?.toISOString() ?? null, supplier: supplier.trim() || null,
       };
       if (editing) return farmApi.updateItem(editing.id, body);
@@ -624,7 +655,8 @@ export function ItemFormScreen({ navigation, route }: ScreenProps<'ItemForm'>) {
       <FadeIn><RichTitle text={editing ? 'Edit **item**' : 'Add a stock\n**item**'} size={34} /></FadeIn>
       <View style={{ marginTop: spacing.xl }}>
         <Field label="Name" value={name} onChangeText={setName} placeholder="e.g. Albendazole 10% drench" />
-        <Chips label="Category" options={ITEM_CATS.map((c) => c.key)} value={category} onChange={(c) => { setCategory(c); if (!ITEM_CAT[c].units.includes(unit)) setUnit(ITEM_CAT[c].units[0]); }} labels={Object.fromEntries(ITEM_CATS.map((c) => [c.key, c.label]))} />
+        <Chips label="Category" options={ITEM_CATS.map((c) => c.key)} value={category} onChange={(c) => { setCategory(c); if (!ITEM_CAT[c].units.includes(unit)) setUnit(ITEM_CAT[c].units[0]); if (c === 'HOUSEHOLD') setScope('HOUSE'); }} labels={Object.fromEntries(ITEM_CATS.map((c) => [c.key, c.label]))} />
+        <Chips label="Bought for" options={['FARM', 'HOUSE'] as const} value={scope} onChange={setScope} labels={{ FARM: 'Farm / animals', HOUSE: 'House' }} />
         <Chips label="Measured in" options={[...new Set([...units, unit])]} value={unit} onChange={setUnit} />
         <Card tone="sky">
           <Text style={[type.small, { color: colors.text, marginBottom: spacing.md }]}>Comes in packs? e.g. a <Text style={{ fontWeight: '700' }}>bottle</Text> of <Text style={{ fontWeight: '700' }}>1000 {unit}</Text></Text>
@@ -954,6 +986,13 @@ export function ExpenseFormScreen({ navigation, route }: ScreenProps<'ExpenseFor
   const [spentAt, setSpentAt] = useState<Date | null>(editing ? new Date(editing.spentAt) : new Date());
   const [animalId, setAnimalId] = useState<number | null>(editing?.animalId ?? route.params?.animalId ?? null);
   const [paidById, setPaidById] = useState<number | null>(editing ? editing.paidById ?? null : user!.id);
+  const [scope, setScope] = useState<CostScope>(editing?.scope || 'FARM');
+  // Costs from a health record, medicine course or flock are changed there; only "paid by" here.
+  const linked = !!editing?.sourceType && editing.sourceType !== 'recurring_expense';
+  const openSource = () => {
+    if (editing?.flockId) navigation.navigate('Flock', { flockId: editing.flockId });
+    else if (editing?.animalId) navigation.navigate('AnimalDetail', { animalId: editing.animalId, tab: editing.sourceType === 'medication' ? 'Medicine' : 'Health' });
+  };
   // Receipt: what is saved on the server, plus a new file waiting to be uploaded on save.
   const [receipt] = useState<{ url: string; mime?: string | null } | null>(editing?.receiptUrl ? { url: editing.receiptUrl, mime: editing.receiptMime } : null);
   const [pending, setPending] = useState<UploadFile | null>(null);
@@ -964,7 +1003,9 @@ export function ExpenseFormScreen({ navigation, route }: ScreenProps<'ExpenseFor
 
   const save = useMutation({
     mutationFn: async () => {
-      const body = { category, amount: num(amount), description: description.trim() || EXPENSE_CAT[category].label, vendor: vendor.trim() || null, spentAt: spentAt?.toISOString(), animalId, paidById: paidById ?? undefined };
+      const body = linked
+        ? { paidById: paidById ?? undefined }
+        : { category, scope, amount: num(amount), description: description.trim() || EXPENSE_CAT[category].label, vendor: vendor.trim() || null, spentAt: spentAt?.toISOString(), animalId, paidById: paidById ?? undefined };
       const saved = editing ? await farmApi.updateExpense(editing.id, body) : await farmApi.addExpense({ ...body, ownerId });
       try {
         if (pending) await farmApi.setReceipt(saved.id, pending);
@@ -995,22 +1036,36 @@ export function ExpenseFormScreen({ navigation, route }: ScreenProps<'ExpenseFor
       <BackBar onBack={() => navigation.goBack()} />
       <FadeIn><RichTitle text={editing ? 'Edit **expense**' : 'Add an\n**expense**'} size={34} /></FadeIn>
       <View style={{ marginTop: spacing.xl }}>
-        <Field label={`Amount (${user?.currency || 'USD'})`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0" style={{ fontSize: 28, fontWeight: '700' }} />
-        <Text style={[styles.label, { marginBottom: spacing.sm }]}>Category</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.lg }}>
-          {EXPENSE_CATS.map((c) => {
-            const on = c.key === category;
-            return (
-              <PressableScale key={c.key} onPress={() => setCategory(c.key)} style={{ width: '23%', alignItems: 'center', paddingVertical: 10, borderRadius: 18, backgroundColor: on ? c.color : colors.card, borderWidth: 1.5, borderColor: on ? colors.ink : colors.border }}>
-                <MIcon name={c.icon} size={20} />
-                <Text style={[type.tiny, { marginTop: 4, color: colors.ink, fontWeight: on ? '700' : '400' }]} numberOfLines={1}>{c.label}</Text>
-              </PressableScale>
-            );
-          })}
-        </View>
-        <Field label="What for" value={description} onChangeText={setDescription} placeholder={category === 'FUEL' ? 'Diesel 40 L for tractor' : category === 'VET' ? 'Vet visit' : 'Description'} />
-        <Field label="Paid to" value={vendor} onChangeText={setVendor} placeholder="optional" />
-        <DateField label="Date" value={spentAt} onChange={setSpentAt} />
+        {linked ? (
+          <Card tone="sky">
+            <Text style={type.tiny}>{editing?.sourceType === 'medication' ? 'From a medicine course' : editing?.sourceType === 'health_record' ? 'From a health record' : 'From a flock record'}</Text>
+            <Text style={[type.h1, { marginTop: 4 }]}>{fmtMoney(editing!.amount, editing!.currency)}</Text>
+            <Text style={type.body}>{editing!.description}</Text>
+            <Text style={type.small}>{fmtDate(editing!.spentAt)} · {EXPENSE_CAT[editing!.category].label}</Text>
+            <Text style={[type.small, { marginTop: spacing.md, color: colors.text }]}>Change the amount or delete it on the record it came from, so the record and your expenses always match.</Text>
+            <Button small variant="outline" icon="open-outline" title="Open the record" onPress={openSource} style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
+          </Card>
+        ) : (
+          <>
+          <Field label={`Amount (${user?.currency || 'USD'})`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0" style={{ fontSize: 28, fontWeight: '700' }} />
+          <Text style={[styles.label, { marginBottom: spacing.sm }]}>Category</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: spacing.lg }}>
+            {EXPENSE_CATS.map((c) => {
+              const on = c.key === category;
+              return (
+                <PressableScale key={c.key} onPress={() => setCategory(c.key)} style={{ width: '23%', alignItems: 'center', paddingVertical: 10, borderRadius: 18, backgroundColor: on ? c.color : colors.card, borderWidth: 1.5, borderColor: on ? colors.ink : colors.border }}>
+                  <MIcon name={c.icon} size={20} />
+                  <Text style={[type.tiny, { marginTop: 4, color: colors.ink, fontWeight: on ? '700' : '400' }]} numberOfLines={1}>{c.label}</Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+          <Field label="What for" value={description} onChangeText={setDescription} placeholder={category === 'FUEL' ? 'Diesel 40 L for tractor' : category === 'VET' ? 'Vet visit' : 'Description'} />
+          <Field label="Paid to" value={vendor} onChangeText={setVendor} placeholder="optional" />
+          <DateField label="Date" value={spentAt} onChange={setSpentAt} />
+            <Chips label="For" options={['FARM', 'HOUSE'] as const} value={scope} onChange={setScope} labels={{ FARM: 'Farm / animals', HOUSE: 'House' }} />
+          </>
+        )}
         <PayerPicker ownerId={ownerId} value={paidById} onChange={setPaidById} />
         <Text style={[styles.label, { marginBottom: spacing.sm }]}>Receipt / slip</Text>
         {pending || (receipt && !dropReceipt) ? (
@@ -1052,12 +1107,12 @@ export function ExpenseFormScreen({ navigation, route }: ScreenProps<'ExpenseFor
             }}
           />
         )}
-        {herdAnimals.length ? (
+        {herdAnimals.length && !linked ? (
           <Chips label="For one animal? (optional)" options={['0', ...herdAnimals.map((a) => String(a.id))]} labels={{ 0: 'Whole farm', ...Object.fromEntries(herdAnimals.map((a) => [String(a.id), a.name])) }} value={String(animalId ?? 0)} onChange={(v) => setAnimalId(Number(v) || null)} />
         ) : null}
         {editing?.item ? <Text style={[type.tiny, { marginBottom: spacing.md }]}>Linked to a stock purchase of {editing.item.name}. Deleting this only removes the cost, not the stock.</Text> : null}
-        <Button title={editing ? 'Save changes' : 'Add expense'} icon="checkmark" onPress={() => save.mutate()} loading={save.isPending} disabled={!(num(amount)! > 0)} />
-        {editing ? (
+        <Button title={editing ? 'Save changes' : 'Add expense'} icon="checkmark" onPress={() => save.mutate()} loading={save.isPending} disabled={!linked && !(num(amount)! > 0)} />
+        {editing && !linked ? (
           <Button
             variant="ghost"
             icon="trash-outline"

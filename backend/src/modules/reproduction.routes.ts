@@ -1,7 +1,8 @@
 import type { Animal, ReminderType, ReproductionRecord, Species } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import express from 'express';
 import { prisma } from '../lib/prisma';
-import { ah, notFound, badRequest } from '../lib/errors';
+import { ah, notFound, badRequest, conflict } from '../lib/errors';
 import { validate } from '../middleware/validate';
 import { logActivity, removeActivitiesFor } from '../services/activity';
 import { z, id, date, optStr, DAY } from './common';
@@ -28,6 +29,27 @@ const body = z.object({
   complications: optStr(5000),
   notes: optStr(5000),
 });
+
+/** Newborns registered as animals of their own when a BIRTH is recorded. */
+const offspringSchema = z
+  .array(
+    z.object({
+      name: z.string().trim().min(1).max(120),
+      tagNumber: optStr(64),
+      gender: z.enum(['MALE', 'FEMALE', 'UNKNOWN']).default('UNKNOWN'),
+      weightKg: z.coerce.number().positive().max(500).nullable().optional(),
+      color: optStr(64),
+    }),
+  )
+  .max(20)
+  .optional();
+const createBody = body.extend({ offspring: offspringSchema, sireId: id.nullable().optional() });
+
+const label = (r: Pick<ReproductionRecord, 'eventType' | 'offspringCount' | 'pregnancyResult'>) => {
+  if (r.eventType === 'BIRTH') return `Gave birth${r.offspringCount ? ` to ${r.offspringCount}` : ''}`;
+  const l = r.eventType.replace('_', ' ').toLowerCase();
+  return `${l.charAt(0).toUpperCase()}${l.slice(1)}${r.pregnancyResult ? `: ${r.pregnancyResult.toLowerCase()}` : ''}`;
+};
 
 const at8 = (d: Date) => { const x = new Date(d); x.setUTCHours(8, 0, 0, 0); return x; };
 
@@ -103,17 +125,73 @@ router.get(
 
 router.post(
   '/',
-  validate({ body }),
+  validate({ body: createBody }),
   ah(async (req, res) => {
     const a = req.animal;
     if (a.gender === 'MALE' && !['OTHER'].includes(req.body.eventType)) {
       throw badRequest('Reproduction events can only be recorded for female animals');
     }
-    const data = { ...req.body };
+    const { offspring = [], sireId, ...data } = req.body;
+    if (offspring.length && data.eventType !== 'BIRTH') throw badRequest('Newborns can only be added to a birth');
+    if (sireId) {
+      const sire = await prisma.animal.findFirst({ where: { id: sireId, ownerId: a.ownerId } });
+      if (!sire) throw badRequest('The sire must be an animal on the same farm');
+    }
+    if (data.eventType === 'BIRTH') data.offspringCount = Math.max(data.offspringCount ?? 0, offspring.length) || null;
     if (!data.expectedDueDate && ['INSEMINATION', 'NATURAL_MATING'].includes(data.eventType) && GESTATION_DAYS[a.species]) {
       data.expectedDueDate = new Date(data.eventDate.getTime() + (GESTATION_DAYS[a.species] as number) * DAY);
     }
-    const record = await prisma.reproductionRecord.create({ data: { ...data, animalId: a.id, recordedBy: req.user.id } });
+    // The birth and its newborns are saved together (a duplicate tag rolls everything back).
+    const { record, kids } = await prisma
+      .$transaction(async (tx) => {
+        const record = await tx.reproductionRecord.create({ data: { ...data, animalId: a.id, recordedBy: req.user.id } });
+        const kids = [];
+        for (const o of offspring) {
+          const kid = await tx.animal.create({
+            data: {
+              ownerId: a.ownerId,
+              name: o.name,
+              tagNumber: o.tagNumber || null,
+              species: a.species,
+              breed: a.breed,
+              gender: o.gender,
+              color: o.color || null,
+              dateOfBirth: record.eventDate,
+              acquisitionType: 'BORN_ON_FARM',
+              damId: a.id,
+              sireId: sireId ?? null,
+              currentWeightKg: o.weightKg ?? null,
+              notes: record.sireInfo ? `Sire: ${record.sireInfo}` : null,
+            },
+          });
+          if (o.weightKg) {
+            await tx.weightRecord.create({
+              data: { animalId: kid.id, weightKg: o.weightKg, recordedAt: record.eventDate, method: 'SCALE', note: 'Birth weight', recordedBy: req.user.id },
+            });
+          }
+          await logActivity(
+            {
+              animalId: kid.id,
+              userId: req.user.id,
+              type: 'BIRTH',
+              title: `Born to ${a.name}`,
+              description: [o.weightKg && `Birth weight ${o.weightKg} kg`, record.sireInfo && `Sire: ${record.sireInfo}`].filter(Boolean).join(' · ') || null,
+              refType: 'reproduction_record',
+              refId: record.id,
+              occurredAt: record.eventDate,
+            },
+            tx,
+          );
+          kids.push(kid);
+        }
+        return { record, kids };
+      })
+      .catch((err) => {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+          throw conflict('A newborn uses a tag number that another animal already has');
+        }
+        throw err;
+      });
 
     // Close pending reproduction reminders that this event supersedes.
     if (['PREGNANCY_CHECK', 'BIRTH', 'ABORTION'].includes(record.eventType)) {
@@ -129,15 +207,13 @@ router.post(
     }
     await createFollowUps(record, a, req.user.id);
 
-    const label = record.eventType.replace('_', ' ').toLowerCase();
     await logActivity({
       animalId: a.id,
       userId: req.user.id,
       type: record.eventType === 'BIRTH' ? 'BIRTH' : 'REPRODUCTION',
-      title: record.eventType === 'BIRTH'
-        ? `Gave birth${record.offspringCount ? ` to ${record.offspringCount}` : ''}`
-        : `${label.charAt(0).toUpperCase()}${label.slice(1)}${record.pregnancyResult ? `: ${record.pregnancyResult.toLowerCase()}` : ''}`,
+      title: label(record),
       description: [
+        kids.length && `Newborns: ${kids.map((k) => k.name).join(', ')}`,
         record.sireInfo && `Sire: ${record.sireInfo}`,
         record.expectedDueDate && `Expected due ${record.expectedDueDate.toISOString().slice(0, 10)}`,
       ].filter(Boolean).join(' · ') || null,
@@ -145,7 +221,39 @@ router.post(
       refId: record.id,
       occurredAt: record.eventDate,
     });
-    res.status(201).json({ record });
+    res.status(201).json({ record, offspring: kids });
+  }),
+);
+
+/** Correct a breeding event. Its future reminders are recalculated. */
+router.patch(
+  '/:recordId',
+  validate({
+    params: z.object({ animalId: id, recordId: id }),
+    body: z.object({
+      eventType: z.enum(EVENTS).optional(),
+      eventDate: date.optional(),
+      sireInfo: optStr(191),
+      pregnancyResult: z.enum(['POSITIVE', 'NEGATIVE', 'UNCERTAIN']).nullable().optional(),
+      expectedDueDate: date.nullable().optional(),
+      offspringCount: z.coerce.number().int().min(0).max(20).nullable().optional(),
+      complications: optStr(5000),
+      notes: optStr(5000),
+    }),
+  }),
+  ah(async (req, res) => {
+    const existing = await prisma.reproductionRecord.findFirst({ where: { id: req.params.recordId, animalId: req.animal.id } });
+    if (!existing) throw notFound('Reproduction record');
+    const record = await prisma.reproductionRecord.update({ where: { id: existing.id }, data: req.body });
+    if (['eventType', 'eventDate', 'expectedDueDate', 'pregnancyResult'].some((k) => k in req.body)) {
+      await prisma.reminder.deleteMany({ where: { refType: 'reproduction_record', refId: record.id, status: 'PENDING' } });
+      await createFollowUps(record, req.animal, req.user.id);
+    }
+    await prisma.activity.updateMany({
+      where: { refType: 'reproduction_record', refId: record.id, animalId: req.animal.id },
+      data: { title: label(record), occurredAt: record.eventDate },
+    });
+    res.json({ record });
   }),
 );
 

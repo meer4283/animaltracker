@@ -55,6 +55,8 @@ export function AlertsScreen() {
     if (d.reportId) return nav.navigate('AiReport', { reportId: Number(d.reportId) });
     if (d.medicationId && n.animalId) return nav.navigate('MedicationDetail', { animalId: n.animalId, medicationId: Number(d.medicationId) });
     if (d.screen === 'Reminders') return nav.navigate('Reminders');
+    if (d.screen === 'Flock' && d.flockId) return nav.navigate('Flock', { flockId: Number(d.flockId) });
+    if (d.screen === 'Recurring') return nav.navigate('Tabs', { screen: 'Farm' } as never);
     if (n.animalId) {
       const tab = d.screen === 'Weight' ? 'Weight' : d.screen === 'Health' ? 'Health' : 'Overview';
       return nav.navigate('AnimalDetail', { animalId: n.animalId, tab });

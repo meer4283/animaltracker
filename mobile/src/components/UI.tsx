@@ -590,11 +590,12 @@ export function DateField({
 export function Toggle({ label, value, onChange, icon }: { label: string; value: boolean; onChange: (v: boolean) => void; icon?: IonName }) {
   return (
     <View style={[styles.rowBetween, styles.toggle]}>
-      <View style={styles.rowCenter}>
+      {/* flex: 1 lets a long label wrap instead of pushing the switch off the card */}
+      <View style={[styles.rowCenter, { flex: 1, marginRight: spacing.md }]}>
         {icon ? <Icon name={icon} size={18} style={{ marginRight: spacing.sm }} /> : null}
-        <Text style={type.body}>{label}</Text>
+        <Text style={[type.body, { flexShrink: 1 }]}>{label}</Text>
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.ink, false: colors.border }} />
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.ink, false: colors.border }} accessibilityLabel={label} />
     </View>
   );
 }
