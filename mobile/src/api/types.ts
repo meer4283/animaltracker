@@ -844,3 +844,14 @@ export interface KnowledgeHit {
   score: number;
   method: 'embedding' | 'keyword';
 }
+
+export interface DeletionSummary {
+  farm: { animals: number; flocks: number; expenses: number; documents: number };
+  hasFarmData: boolean;
+  /** People on your farm who lose access. */
+  teamMembers: string[];
+  /** Farms you help on: you leave them, their records stay. */
+  memberOf: string[];
+  /** Set when the account can't be deleted yet (e.g. the only admin). */
+  blocked: string | null;
+}

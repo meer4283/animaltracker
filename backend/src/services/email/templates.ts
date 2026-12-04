@@ -160,4 +160,28 @@ function welcomeEmail({ name }: { name: string }): EmailContent {
   };
 }
 
-export { otpEmail, invitationEmail, alertEmail, welcomeEmail, esc, ALERT_LABEL };
+function accountDeletedEmail({ name, farmDeleted }: { name: string; farmDeleted: boolean }): EmailContent {
+  const what = farmDeleted
+    ? 'your account, your farm records (animals, flocks, health and medicine records, costs, stock, reminders, AI chats and uploaded guides) and all photos and files'
+    : 'your account, your reminders, notifications and AI chats';
+  return {
+    subject: `Your ${env.APP_NAME} account was deleted`,
+    text: `Hi ${name},
+
+As you asked, we deleted ${what}. This can't be undone.
+
+If you didn't do this, reply to this email right away.
+`,
+    html: layout({
+      preheader: 'Your account and data were deleted',
+      accent: ACCENT.pink,
+      title: 'Your account was deleted',
+      body:
+        p(`Hi ${esc(name.split(' ')[0])}, as you asked, we deleted ${esc(what)}.`) +
+        p('This can\'t be undone. You can create a new account at any time.') +
+        p('<b>Didn\'t do this?</b> Reply to this email right away.'),
+    }),
+  };
+}
+
+export { otpEmail, invitationEmail, alertEmail, welcomeEmail, accountDeletedEmail, esc, ALERT_LABEL };

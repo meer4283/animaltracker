@@ -13,6 +13,7 @@ import { navigationRef } from './navigationRef';
 import { FlockDetailScreen, FlockEventScreen, FlockFormScreen } from '../screens/FlockScreens';
 import { RecurringFormScreen } from '../screens/RecurringScreens';
 import { KnowledgeDocScreen, KnowledgeScreen } from '../screens/KnowledgeScreens';
+import { DeleteAccountScreen } from '../screens/DeleteAccountScreen';
 import { listenForPushes, registerPush } from '../services/push';
 import notifee, { EventType } from '@notifee/react-native';
 import { handleAlarmEvent, setAlarmPrefs, syncAlarms } from '../services/localAlerts';
@@ -148,6 +149,7 @@ export default function RootNavigator() {
             <Stack.Screen name="ExpenseForm" component={ExpenseFormScreen} />
             <Stack.Screen name="Knowledge" component={KnowledgeScreen} />
             <Stack.Screen name="KnowledgeDoc" component={KnowledgeDocScreen} />
+            <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} />
             <Stack.Screen name="Flock" component={FlockDetailScreen} />
             <Stack.Screen name="FlockForm" component={FlockFormScreen} />
             <Stack.Screen name="RecurringForm" component={RecurringFormScreen} />

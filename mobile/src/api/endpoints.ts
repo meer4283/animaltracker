@@ -2,7 +2,7 @@ import { api } from './client';
 import type {
   Activity, AiConversation, AiMessage, AiReport, Animal, AnimalDetail, AuthResponse, Dashboard, Dose,
   DoseWithMed, Expert, GrowthResponse, HealthRecord, Medication, MedStats, Notification, Paged, Photo,
-  Reminder, RoutinePlan, RoutineSuggestion, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
+  Reminder, DeletionSummary, RoutinePlan, RoutineSuggestion, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
   TeamOverview, TeamRole, Invitation, TeamMember, SharedFarm, AdminUser, AdminStats,
   HerdWeather, GeoPlace, WeatherPlan, AnimalAssistant, AnimalBrief,
   InventoryItem, StockMovementRow, Expense, FarmSummary, AnimalCosts, MedStock,
@@ -35,6 +35,9 @@ export const authApi = {
   verifyEmail: (code: string) => api.post<{ user: User }>('/auth/verify-email', { code }).then((r) => r.data.user),
   resendVerification: () => api.post<{ sent: boolean; alreadyVerified?: boolean }>('/auth/resend-verification').then((r) => r.data),
   testEmail: () => api.post('/auth/me/test-email'),
+  // Account deletion
+  deletionSummary: () => api.get<DeletionSummary>('/auth/me/deletion').then((r) => r.data),
+  deleteAccount: (password: string) => api.delete('/auth/me', { data: { password, confirm: 'DELETE' } }),
   // Push notifications (FCM device tokens)
   registerDevice: (token: string, platform: 'IOS' | 'ANDROID') => api.post('/auth/device-tokens', { token, platform }),
   unregisterDevice: (token: string) => api.delete('/auth/device-tokens', { data: { token } }),

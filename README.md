@@ -196,6 +196,17 @@ The invitation email contains an 8-character code (e.g. `K7Q2-M9XD`) that expire
 
 **SMTP**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` for any provider (SES, Postmark, Mailgun, Gmail…). With no `SMTP_HOST`, development only logs emails and production skips them with a warning.
 
+## Deleting an account
+
+App Store and Google Play both require that users can delete their account.
+
+- **In the app:** Profile → **Delete account**. It shows what will be deleted and who loses access, then asks for the password and a final confirmation (`GET /api/auth/me/deletion`, `DELETE /api/auth/me` with `{ password, confirm: "DELETE" }`).
+- **On the web:** `https://<your API>/account/delete` is a page for Google Play's "delete account" link. It uses email and password and follows the same rules.
+- **Farm owner:** the farm goes with them. That's animals, flocks and all records, costs, stock, reminders, AI chats and uploaded guides, plus their photos, videos, receipts and documents on disk. Team members lose access and get a notification.
+- **Team member:** only their own account goes. Records they entered on other farms stay with "recorded by" cleared, and photos they uploaded there pass to the farm owner.
+- Every phone is signed out, push tokens are removed and a confirmation email is sent.
+- The only remaining admin can't delete themselves; make someone else an admin first.
+
 ## Weather-aware care
 
 Set a farm location (**Profile → Farm location & weather**, search by town) to get:

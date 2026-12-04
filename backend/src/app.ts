@@ -27,6 +27,7 @@ import knowledgeRoutes from './modules/knowledge.routes';
 import adminRoutes from './modules/admin.routes';
 import alertsRoutes from './modules/alerts.routes';
 import exportsRoutes from './modules/exports.routes';
+import accountPageRoutes from './modules/accountPage.routes';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -56,6 +57,7 @@ app.get('/health', async (_req, res) => {
 
 // ---- Public ----
 app.use('/exports', exportsRoutes); // signed, short-lived download links
+app.use('/account/delete', accountPageRoutes); // web page to delete an account (Play Store)
 app.use('/api/auth', authRoutes);
 
 // ---- Authenticated ----

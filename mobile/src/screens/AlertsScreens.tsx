@@ -383,6 +383,7 @@ export function ProfileScreen() {
           await signOut();
         }}
       />
+      <Button title="Delete account" icon="trash-outline" variant="ghost" style={{ marginTop: spacing.md }} onPress={() => nav.navigate('DeleteAccount')} />
     </Screen>
   );
 }

@@ -19,6 +19,7 @@ export type RootStackParamList = {
   Alerts: undefined;
   InventoryItem: { itemId: number };
   Knowledge: undefined;
+  DeleteAccount: undefined;
   KnowledgeDoc: { documentId: number; chunkId?: number };
   Flock: { flockId: number };
   FlockForm: { flock?: Flock; ownerId?: number } | undefined;

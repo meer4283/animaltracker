@@ -9,7 +9,7 @@ import * as Keychain from 'react-native-keychain';
  *   (HTTPS), or change it at runtime from the "Server" setting on the login screen.
  */
 const DEV_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:4000' : 'http://localhost:4000';
-export const RELEASE_API_URL = 'https://tracker-api.apexixdigital.com';
+export const RELEASE_API_URL = 'https://tracker-api.sarkaar.us';
 export const DEFAULT_API_URL = __DEV__ ? DEV_HOST : RELEASE_API_URL;
 
 const SERVICE = 'animal-tracker-server';

@@ -14,6 +14,7 @@ import { issueOtp, verifyOtp, cooldownSeconds, OTP_MESSAGES } from '../services/
 import { queueEmail } from '../services/email';
 import { alertEmail, otpEmail, welcomeEmail } from '../services/email/templates';
 import { LANGUAGE_CODES } from '../services/ai/languages';
+import { deleteAccount, deletionSummary } from '../services/accountDeletion';
 
 /** Alarm sounds shipped in the mobile app (mobile/src/services/localAlerts.ts). */
 export const ALARM_SOUNDS = ['farm_bell', 'chime', 'alarm_beep', 'morning', 'default'] as const;
@@ -411,6 +412,32 @@ router.patch(
     if (data.emailAlertTypes === null) data.emailAlertTypes = Prisma.DbNull;
     const user = await prisma.user.update({ where: { id: req.user.id }, data });
     res.json({ user: publicUser(user) });
+  }),
+);
+
+/** What deleting the account would remove (shown before confirming). */
+router.get(
+  '/me/deletion',
+  authenticate,
+  ah(async (req, res) => {
+    res.json(await deletionSummary(req.user.id));
+  }),
+);
+
+/**
+ * Permanently delete your account. Needs the current password.
+ * Owners: the farm and all its records and files go too. Members: only the account.
+ */
+router.delete(
+  '/me',
+  authenticate,
+  authLimiter,
+  validate({ body: z.object({ password: z.string().min(1, 'Enter your password'), confirm: z.literal('DELETE') }) }),
+  ah(async (req, res) => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user.id } });
+    if (!(await bcrypt.compare(req.body.password, user.passwordHash))) throw badRequest('Password is incorrect');
+    await deleteAccount(user.id);
+    res.status(204).end();
   }),
 );
 
