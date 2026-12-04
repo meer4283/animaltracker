@@ -35,6 +35,10 @@ const schema = z.object({
   OPENAI_TRANSCRIBE_MODEL: z.string().default('gpt-transcribe'),
   OPENAI_TTS_MODEL: z.string().default('gpt-4o-mini-tts'),
   OPENAI_TTS_VOICE: z.string().default('alloy'),
+  /** Embedding model for the AI knowledge base (uploaded care guides). */
+  OPENAI_EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+  /** Largest document upload for the knowledge base, in MB. */
+  MAX_DOCUMENT_MB: z.coerce.number().default(25),
   // Push notifications (Firebase Cloud Messaging): service-account JSON (raw or base64) or a file path.
   FIREBASE_SERVICE_ACCOUNT: z.string().optional().default(''),
   FIREBASE_SERVICE_ACCOUNT_FILE: z.string().optional().default(''),

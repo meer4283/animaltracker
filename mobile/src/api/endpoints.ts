@@ -2,11 +2,12 @@ import { api } from './client';
 import type {
   Activity, AiConversation, AiMessage, AiReport, Animal, AnimalDetail, AuthResponse, Dashboard, Dose,
   DoseWithMed, Expert, GrowthResponse, HealthRecord, Medication, MedStats, Notification, Paged, Photo,
-  Reminder, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
+  Reminder, RoutinePlan, RoutineSuggestion, ReportType, ReproductionRecord, ReproductionSummary, User, WeightRecord, ExpertKey, AiProviderInfo, AiProviderKey,
   TeamOverview, TeamRole, Invitation, TeamMember, SharedFarm, AdminUser, AdminStats,
   HerdWeather, GeoPlace, WeatherPlan, AnimalAssistant, AnimalBrief,
   InventoryItem, StockMovementRow, Expense, FarmSummary, AnimalCosts, MedStock,
   FarmPerson, Language, VoiceReply, Flock, FlockDetail, FlockEvent, RecurringExpense, Newborn,
+  KnowledgeDocument, KnowledgeChunk, KnowledgeHit, Species,
 } from './types';
 
 type Body = Record<string, unknown>;
@@ -143,6 +144,11 @@ export const alertsApi = {
   reminders: (animalId?: number) => api.get<{ items: Reminder[] }>('/reminders', { params: { animalId } }).then((r) => r.data.items),
   addReminder: (body: Body) => api.post('/reminders', body),
   updateReminder: (id: number, body: Body) => api.patch(`/reminders/${id}`, body),
+  deleteReminder: (id: number) => api.delete(`/reminders/${id}`),
+  routine: (params: { tz: string; ownerId?: number; ai?: boolean }) =>
+    api.get<RoutinePlan>('/reminders/suggestions', { params: { ...params, ai: params.ai === false ? 'false' : undefined } }).then((r) => r.data),
+  acceptRoutine: (timezone: string, items: Pick<RoutineSuggestion, 'key' | 'title' | 'message' | 'time' | 'repeatDays'>[]) =>
+    api.post<{ items: Reminder[] }>('/reminders/suggestions/accept', { timezone, items }).then((r) => r.data.items),
 };
 
 export const farmApi = {
@@ -198,6 +204,28 @@ export const recurringApi = {
   remove: (id: number) => api.delete(`/farm/recurring/${id}`),
   pay: (id: number, body: { amount?: number; paidAt?: string; paidById?: number | null; note?: string } = {}) =>
     api.post<{ expense: Expense; recurring: RecurringExpense }>(`/farm/recurring/${id}/pay`, body).then((r) => r.data),
+};
+
+export const knowledgeApi = {
+  list: () =>
+    api
+      .get<{ items: KnowledgeDocument[]; embeddings: { enabled: boolean; model: string }; maxMb: number; canUploadShared: boolean }>('/knowledge')
+      .then((r) => r.data),
+  get: (id: number) => api.get<{ document: KnowledgeDocument; chunks: (KnowledgeChunk & { preview: string })[] }>(`/knowledge/${id}`).then((r) => r.data),
+  /** PDF, Word or text. shared = the library every farm uses (admins). */
+  upload: (file: UploadFile, fields: { title?: string; species?: Species | null; description?: string }, where: { ownerId?: number; shared?: boolean } = {}) =>
+    upload<{ document: KnowledgeDocument }>(
+      `/knowledge?${where.shared ? 'shared=true' : where.ownerId ? `ownerId=${where.ownerId}` : ''}`,
+      'file',
+      file,
+      { title: fields.title, species: fields.species ?? undefined, description: fields.description },
+      300000,
+    ).then((d) => d.document),
+  update: (id: number, body: Body) => api.patch<{ document: KnowledgeDocument }>(`/knowledge/${id}`, body).then((r) => r.data.document),
+  reindex: (id: number) => api.post<{ document: KnowledgeDocument }>(`/knowledge/${id}/reindex`).then((r) => r.data.document),
+  remove: (id: number) => api.delete(`/knowledge/${id}`),
+  search: (question: string, species?: Species | null) =>
+    api.post<{ hits: KnowledgeHit[]; embeddings: boolean }>('/knowledge/search', { question, species: species ?? undefined }).then((r) => r.data),
 };
 
 export const weatherApi = {

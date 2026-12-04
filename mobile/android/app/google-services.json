@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "918945152846",
+    "project_id": "animal-health-tracker-d1ec8",
+    "storage_bucket": "animal-health-tracker-d1ec8.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:918945152846:android:d9729e0132159755bfe81f",
+        "android_client_info": {
+          "package_name": "com.animaltracker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAEPR4GTFXmBa1dYEZVPwGO38B4xrcvGiA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

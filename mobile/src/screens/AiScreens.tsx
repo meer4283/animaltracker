@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { aiApi, animalsApi } from '../api/endpoints';
 import { errorMessage } from '../api/client';
 import type { AiMessage, ExpertKey } from '../api/types';
+import { SourceChips } from './KnowledgeScreens';
 import { MicButton, RecordingBar, SpeakButton, isRtlText, playAudio, useRecorder } from '../components/Voice';
 import {
   AnimalAvatar, BackBar, Badge, Button, Card, DotGrid, Empty, ErrorView, FadeIn, Field, IconButton, Loading,
@@ -96,7 +97,7 @@ const SUGGESTIONS: Record<ExpertKey, string[]> = {
   CARETAKER: ['How is she doing today?', 'What should I do for her this week?'],
 };
 
-function Bubble({ m, voice, onAudio }: { m: AiMessage; voice?: boolean; onAudio?: (id: number, url: string) => void }) {
+function Bubble({ m, voice, onAudio, onSource }: { m: AiMessage; voice?: boolean; onAudio?: (id: number, url: string) => void; onSource?: (documentId: number, chunkId: number) => void }) {
   const mine = m.role === 'USER';
   const rtl = isRtlText(m.content);
   const urgent = !mine && m.content.startsWith('URGENT');
@@ -123,6 +124,7 @@ function Bubble({ m, voice, onAudio }: { m: AiMessage; voice?: boolean; onAudio?
         </View>
       ) : null}
       <Text selectable style={{ color: mine ? colors.white : colors.text, fontSize: rtl ? 17 : 15, lineHeight: rtl ? 30 : 22, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: rtl ? 'right' : 'left' }}>{m.content}</Text>
+      {!mine && m.sources?.length && onSource ? <SourceChips sources={m.sources} onOpen={onSource} /> : null}
       {!mine && (voice || m.audioUrl) ? <SpeakButton messageId={m.id} audioUrl={m.audioUrl} onAudio={(url) => onAudio?.(m.id, url)} /> : null}
       {!mine ? <ProviderTag provider={m.provider} model={m.model} /> : null}
     </Animated.View>
@@ -264,7 +266,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
             ))}
           </View>
         }
-        renderItem={({ item }) => <Bubble m={item} voice={voiceOn} onAudio={setAudio} />}
+        renderItem={({ item }) => <Bubble m={item} voice={voiceOn} onAudio={setAudio} onSource={(documentId, chunkId) => navigation.navigate('KnowledgeDoc', { documentId, chunkId })} />}
         ListFooterComponent={
           send.isPending ? (
             <Animated.View entering={FadeInDown} style={{ alignSelf: 'flex-start', backgroundColor: colors.card, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderColor: colors.border }}>

@@ -23,6 +23,7 @@ import weatherRoutes from './modules/weather.routes';
 import farmRoutes from './modules/farm.routes';
 import recurringRoutes from './modules/recurring.routes';
 import flocksRoutes from './modules/flocks.routes';
+import knowledgeRoutes from './modules/knowledge.routes';
 import adminRoutes from './modules/admin.routes';
 import alertsRoutes from './modules/alerts.routes';
 import exportsRoutes from './modules/exports.routes';
@@ -40,6 +41,8 @@ if (env.NODE_ENV !== 'test') app.use(morgan('dev'));
 app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: env.NODE_ENV === 'production' ? 300 : 3000, standardHeaders: 'draft-7', legacyHeaders: false }));
 
 // Uploaded animal photos. File names are random, so URLs are unguessable.
+// Knowledge-base documents are private to their farm: never served as files.
+app.use('/uploads/knowledge', (_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'File not found' } }));
 app.use('/uploads', express.static(path.resolve(UPLOAD_ROOT), { maxAge: '7d', fallthrough: false }));
 
 app.get('/health', async (_req, res) => {
@@ -69,6 +72,7 @@ app.use('/api/weather', weatherRoutes);
 app.use('/api/farm/recurring', recurringRoutes);
 app.use('/api/farm', farmRoutes);
 app.use('/api/flocks', flocksRoutes);
+app.use('/api/knowledge', knowledgeRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', alertsRoutes);
 

@@ -114,7 +114,7 @@ router.post(
     if (expert === 'CARETAKER' && !animalId) throw badRequest('The personal care assistant needs an animal');
     const provider = resolveProvider(req.body.provider);
     const animal = await assertAnimal(req.user, animalId);
-    const reply = await replyAsExpert({ expert, animalId: animal?.id, history: [], userMessage: message, provider, language: await userLanguage(req.user.id) });
+    const reply = await replyAsExpert({ expert, animalId: animal?.id, history: [], userMessage: message, provider, language: await userLanguage(req.user.id), userId: req.user.id });
     const conversation = await prisma.aiConversation.create({
       data: {
         userId: req.user.id,
@@ -128,6 +128,7 @@ router.post(
             {
               role: 'ASSISTANT',
               content: reply.text,
+              sources: reply.sources.length ? reply.sources : undefined,
               provider: reply.provider,
               model: reply.model,
               inputTokens: reply.usage.inputTokens,
@@ -166,6 +167,7 @@ router.post(
       // Per-message override, else the conversation's choice, else the server default.
       provider: resolveProvider(req.body.provider || conversation.provider),
       language: await userLanguage(req.user.id),
+      userId: req.user.id,
     });
     // Persist both turns only after a successful answer so retries don't duplicate.
     const [userMsg, assistantMsg] = await prisma.$transaction([
@@ -175,6 +177,7 @@ router.post(
           conversationId: conversation.id,
           role: 'ASSISTANT',
           content: reply.text,
+          sources: reply.sources.length ? reply.sources : undefined,
           provider: reply.provider,
           model: reply.model,
           inputTokens: reply.usage.inputTokens,
@@ -394,6 +397,7 @@ router.post(
         provider: resolveProvider(body.provider || conversation?.provider),
         language,
         spoken: true,
+        userId: req.user.id,
       });
       const audioUrl = body.speak === 'true' ? await speak(reply.text, { userId: req.user.id, language }) : null;
 
@@ -417,6 +421,7 @@ router.post(
             role: 'ASSISTANT',
             content: reply.text,
             audioUrl,
+            sources: reply.sources.length ? reply.sources : undefined,
             provider: reply.provider,
             model: reply.model,
             inputTokens: reply.usage.inputTokens,

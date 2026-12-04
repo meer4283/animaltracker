@@ -24,8 +24,15 @@ export interface User {
   farmLongitude: number | null;
   /** Language the AI assistant answers / speaks in (ISO-639-1). */
   language: LanguageCode;
+  /** Ringtone for reminders, routines and medicine alarms. */
+  alarmSound: AlarmSound;
+  /** ALARM rings until stopped (Android); NOTIFICATION plays once. */
+  alarmMode: AlarmMode;
   createdAt: string;
 }
+
+export type AlarmSound = 'farm_bell' | 'chime' | 'alarm_beep' | 'morning' | 'default';
+export type AlarmMode = 'ALARM' | 'NOTIFICATION';
 
 export type LanguageCode = 'en' | 'ur' | 'hi' | 'pa' | 'sd' | 'ps' | 'ar' | 'fa' | 'bn' | 'sw' | 'es' | 'fr';
 export interface Language {
@@ -341,7 +348,36 @@ export interface Reminder {
   message?: string | null;
   dueAt: string;
   status: 'PENDING' | 'SENT' | 'DONE' | 'DISMISSED';
+  repeatDays?: number | null;
+  /** USER = added by hand, SYSTEM = from a record, ROUTINE = accepted daily-routine suggestion. */
+  source?: 'USER' | 'SYSTEM' | 'ROUTINE';
+  routineKey?: string | null;
   animal?: { id: number; name: string } | null;
+}
+
+export type RoutineCategory = 'FEED' | 'WATER' | 'MILK' | 'EGGS' | 'CHECK' | 'HEALTH' | 'SECURE';
+export interface RoutineSuggestion {
+  key: string;
+  title: string;
+  message: string;
+  /** Local farm time HH:MM. */
+  time: string;
+  repeatDays: number;
+  category: RoutineCategory;
+  priority: 'HIGH' | 'NORMAL';
+  why: string;
+  reminderId: number | null;
+  currentTime: string | null;
+  outdated: boolean;
+}
+export interface RoutinePlan {
+  timezone: string;
+  location: string | null;
+  summary: string;
+  ai: { used: boolean; provider?: string; error?: string };
+  sources: KnowledgeSource[];
+  items: RoutineSuggestion[];
+  extra: { reminderId: number; key: string; title: string; time: string }[];
 }
 
 export interface DoseDay {
@@ -384,6 +420,8 @@ export interface AiMessage {
   content: string;
   /** mp3 of the answer read aloud (voice assistant). */
   audioUrl?: string | null;
+  /** Knowledge-base passages the answer drew on. */
+  sources?: KnowledgeSource[] | null;
   provider?: AiProviderKey | null;
   model?: string | null;
   createdAt: string;
@@ -752,4 +790,57 @@ export interface RecurringExpense {
   isDue: boolean;
   isUpcoming: boolean;
   recentPayments: { id: number; amount: number; spentAt: string; description: string }[];
+}
+
+// ------------------------------------------------------------------ knowledge base
+export interface KnowledgeSource {
+  documentId: number;
+  title: string;
+  page: number | null;
+  heading: string | null;
+  chunkId: number;
+}
+export interface KnowledgeDocument {
+  id: number;
+  ownerId: number | null;
+  farm: string | null;
+  title: string;
+  description: string | null;
+  species: Species | null;
+  language: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  status: 'PROCESSING' | 'READY' | 'FAILED';
+  error: string | null;
+  pages: number | null;
+  wordCount: number | null;
+  chunkCount: number;
+  /** Passages have embeddings (semantic search); otherwise keyword search. */
+  embedded: boolean;
+  embeddingModel: string | null;
+  createdAt: string;
+  updatedAt: string;
+  shared: boolean;
+  canEdit: boolean;
+}
+export interface KnowledgeChunk {
+  id: number;
+  position: number;
+  pageFrom: number | null;
+  pageTo: number | null;
+  heading: string | null;
+  content: string;
+  tokens: number;
+  embedded: boolean;
+}
+export interface KnowledgeHit {
+  chunkId: number;
+  documentId: number;
+  title: string;
+  heading: string | null;
+  page: number | null;
+  content: string;
+  score: number;
+  method: 'embedding' | 'keyword';
 }

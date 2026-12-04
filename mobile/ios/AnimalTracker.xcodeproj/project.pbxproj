@@ -9,11 +9,15 @@
 /* Begin PBXBuildFile section */
 		078D18006937BAFBBA2A6EFB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
+		33D275A94EE075AD5FCBCB9A /* alarm_beep.wav in Resources */ = {isa = PBXBuildFile; fileRef = 1820FD4032B4086C8B991B67 /* alarm_beep.wav */; };
 		61287911CC1812EBC6D20AB2 /* Pods_AnimalTracker.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D00D1348FB69F125700A9EA7 /* Pods_AnimalTracker.framework */; };
 		728C5722114887C44D00073F /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 675547C4264085F7D70E8976 /* FirebaseCore */; };
+		75441B759DDE44E9DD7E5F19 /* chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 94C6715274B08C7996BD2372 /* chime.wav */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		C7FAE192C3807C93B35C6F26 /* farm_bell.wav in Resources */ = {isa = PBXBuildFile; fileRef = 5091004D7F25A4293612159E /* farm_bell.wav */; };
+		E98487AEE4E0E908460783BB /* morning.wav in Resources */ = {isa = PBXBuildFile; fileRef = 65ACC9C5235238E4BDBCD410 /* morning.wav */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,11 +25,15 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = AnimalTracker/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = AnimalTracker/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = AnimalTracker/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1820FD4032B4086C8B991B67 /* alarm_beep.wav */ = {isa = PBXFileReference; includeInIndex = 1; path = alarm_beep.wav; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-AnimalTracker.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AnimalTracker.debug.xcconfig"; path = "Target Support Files/Pods-AnimalTracker/Pods-AnimalTracker.debug.xcconfig"; sourceTree = "<group>"; };
+		5091004D7F25A4293612159E /* farm_bell.wav */ = {isa = PBXFileReference; includeInIndex = 1; path = farm_bell.wav; sourceTree = "<group>"; };
 		5709B34CF0A7D63546082F79 /* Pods-AnimalTracker.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-AnimalTracker.release.xcconfig"; path = "Target Support Files/Pods-AnimalTracker/Pods-AnimalTracker.release.xcconfig"; sourceTree = "<group>"; };
+		65ACC9C5235238E4BDBCD410 /* morning.wav */ = {isa = PBXFileReference; includeInIndex = 1; path = morning.wav; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = AnimalTracker/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = AnimalTracker/SceneDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = AnimalTracker/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		94C6715274B08C7996BD2372 /* chime.wav */ = {isa = PBXFileReference; includeInIndex = 1; path = chime.wav; sourceTree = "<group>"; };
 		D00D1348FB69F125700A9EA7 /* Pods_AnimalTracker.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_AnimalTracker.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -52,6 +60,7 @@
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
+				E01B23744AD29477D49283AE /* Sounds */,
 			);
 			name = AnimalTracker;
 			sourceTree = "<group>";
@@ -101,6 +110,18 @@
 				5709B34CF0A7D63546082F79 /* Pods-AnimalTracker.release.xcconfig */,
 			);
 			path = Pods;
+			sourceTree = "<group>";
+		};
+		E01B23744AD29477D49283AE /* Sounds */ = {
+			isa = PBXGroup;
+			children = (
+				1820FD4032B4086C8B991B67 /* alarm_beep.wav */,
+				94C6715274B08C7996BD2372 /* chime.wav */,
+				5091004D7F25A4293612159E /* farm_bell.wav */,
+				65ACC9C5235238E4BDBCD410 /* morning.wav */,
+			);
+			name = Sounds;
+			path = AnimalTracker/Sounds;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -175,6 +196,10 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				078D18006937BAFBBA2A6EFB /* PrivacyInfo.xcprivacy in Resources */,
+				33D275A94EE075AD5FCBCB9A /* alarm_beep.wav in Resources */,
+				75441B759DDE44E9DD7E5F19 /* chime.wav in Resources */,
+				C7FAE192C3807C93B35C6F26 /* farm_bell.wav in Resources */,
+				E98487AEE4E0E908460783BB /* morning.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

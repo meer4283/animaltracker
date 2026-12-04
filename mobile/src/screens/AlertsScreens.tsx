@@ -19,7 +19,8 @@ import { PasswordField, PasswordStrength } from '../components/AuthInputs';
 import { VerifyEmailBanner } from './AccountScreens';
 import { validatePassword } from '../utils/validation';
 import { CURRENCIES } from '../utils/money';
-import { clearDoseAlerts, syncDoseAlerts } from '../services/localAlerts';
+import { clearDoseAlerts, syncAlarms } from '../services/localAlerts';
+import { AlarmSettings, SmartRoutine } from './RoutineScreens';
 import { colors, spacing, Tone, toneStrong, type } from '../theme';
 import { fmtDateTime, relative, titleCase } from '../utils/format';
 import type { RootStackParamList } from '../navigation/types';
@@ -126,13 +127,16 @@ export function RemindersScreen() {
       setAdding(false);
       setTitle('');
       setRepeat('');
-      qc.invalidateQueries();
+      qc.invalidateQueries().then(() => syncAlarms()).catch(() => {});
     },
     onError: (e) => Alert.alert('Error', errorMessage(e)),
   });
   const update = useMutation({
     mutationFn: ({ id, status }: { id: number; status: string }) => alertsApi.updateReminder(id, { status }),
-    onSuccess: () => qc.invalidateQueries(),
+    onSuccess: async () => {
+      await qc.invalidateQueries();
+      syncAlarms().catch(() => {});
+    },
   });
 
   if (q.isLoading) return <Loading />;
@@ -154,6 +158,7 @@ export function RemindersScreen() {
           </Card>
         </Animated.View>
       ) : null}
+      {!adding ? <SmartRoutine /> : null}
       <Section title="Open">
         {!q.data?.length ? <Empty icon="calendar-outline" text="No open reminders. Follow-ups from health and breeding records appear here automatically." /> : null}
         {q.data?.map((r, i) => {
@@ -162,15 +167,15 @@ export function RemindersScreen() {
             <Animated.View key={r.id} layout={LinearTransition.springify()} exiting={FadeOutLeft}>
               <Card index={i} tone={overdue ? 'pink' : i % 2 ? 'sky' : 'lime'}>
                 <View style={styles.rowBetween}>
-                  <Badge text={titleCase(r.type)} />
+                  <Badge text={r.source === 'ROUTINE' ? (r.repeatDays === 7 ? 'Weekly routine' : 'Daily routine') : titleCase(r.type)} />
                   <Text style={[type.tiny, overdue && { color: colors.danger, fontWeight: '700' }]}>{relative(r.dueAt)}</Text>
                 </View>
                 <Text style={[type.h2, { marginTop: spacing.md }]}>{r.title}</Text>
                 {r.message ? <Text style={[type.small, { color: colors.text }]}>{r.message}</Text> : null}
-                <Text style={[type.tiny, { marginTop: 4 }]}>{fmtDateTime(r.dueAt)}{r.animal ? ` · ${r.animal.name}` : ''}</Text>
+                <Text style={[type.tiny, { marginTop: 4 }]}>{fmtDateTime(r.dueAt)}{r.animal ? ` · ${r.animal.name}` : ''}{r.repeatDays ? ` · repeats every ${r.repeatDays === 1 ? 'day' : `${r.repeatDays} days`}` : ''}</Text>
                 <View style={[styles.row, { marginTop: spacing.lg }]}>
-                  <Button small title="Done" icon="checkmark" onPress={() => update.mutate({ id: r.id, status: 'DONE' })} />
-                  <Button small variant="outline" title="Dismiss" onPress={() => update.mutate({ id: r.id, status: 'DISMISSED' })} />
+                  <Button small title={r.repeatDays && r.status === 'PENDING' ? 'Done, next one' : 'Done'} icon="checkmark" onPress={() => update.mutate({ id: r.id, status: 'DONE' })} />
+                  <Button small variant="outline" title={r.repeatDays ? 'Stop repeating' : 'Dismiss'} onPress={() => update.mutate({ id: r.id, status: 'DISMISSED' })} />
                 </View>
               </Card>
             </Animated.View>
@@ -288,8 +293,16 @@ export function ProfileScreen() {
           hint={user?.farmLocation || 'Set it for heat & cold advice'}
           onPress={() => nav.navigate(user?.farmLocation ? 'Weather' : 'FarmLocation')}
         />
+        <MenuRow
+          index={4}
+          icon="library-outline"
+          tone="lime"
+          label="AI knowledge base"
+          hint="Upload care guides the AI answers from"
+          onPress={() => nav.navigate('Knowledge')}
+        />
         {user?.role === 'ADMIN' ? (
-          <MenuRow index={4} icon="shield-outline" tone="sky" label="User management" hint="Admin: accounts, roles, access" onPress={() => nav.navigate('AdminUsers')} />
+          <MenuRow index={5} icon="shield-outline" tone="sky" label="User management" hint="Admin: accounts, roles, access" onPress={() => nav.navigate('AdminUsers')} />
         ) : null}
       </Section>
 
@@ -326,24 +339,7 @@ export function ProfileScreen() {
         <Button title="Save profile" onPress={() => save.mutate()} loading={save.isPending} />
       </Section>
 
-      <Section title="Medicine alarms">
-        <Card tone="lavender">
-          <Text style={[type.body, { marginBottom: spacing.md }]}>Alarms for the next 72 hours of doses are set on this phone, so they ring even offline.</Text>
-          <Button
-            variant="outline"
-            icon="sync"
-            title="Re-sync dose alarms"
-            onPress={async () => {
-              try {
-                const n = await syncDoseAlerts();
-                Alert.alert('Done', `${n} upcoming dose alarm(s) scheduled.`);
-              } catch (e) {
-                Alert.alert('Error', errorMessage(e));
-              }
-            }}
-          />
-        </Card>
-      </Section>
+      <AlarmSettings />
 
       <Section title="Push notifications">
         <Card tone="sky">

@@ -12,7 +12,10 @@ import TabBar from './TabBar';
 import { navigationRef } from './navigationRef';
 import { FlockDetailScreen, FlockEventScreen, FlockFormScreen } from '../screens/FlockScreens';
 import { RecurringFormScreen } from '../screens/RecurringScreens';
+import { KnowledgeDocScreen, KnowledgeScreen } from '../screens/KnowledgeScreens';
 import { listenForPushes, registerPush } from '../services/push';
+import notifee, { EventType } from '@notifee/react-native';
+import { handleAlarmEvent, setAlarmPrefs, syncAlarms } from '../services/localAlerts';
 import { LoginScreen, OnboardingScreen, RegisterScreen } from '../screens/AuthScreens';
 import DashboardScreen from '../screens/DashboardScreen';
 import AnimalsScreen from '../screens/AnimalsScreen';
@@ -69,6 +72,30 @@ function PushBridge({ ready }: { ready: boolean }) {
   return null;
 }
 
+/** Keeps phone alarms on the user's ringtone, handles Stop/Snooze and opens the screen an alarm is about. */
+function AlarmBridge({ ready }: { ready: boolean }) {
+  const { user } = useAuth();
+  useEffect(() => {
+    if (!user) return;
+    setAlarmPrefs({ sound: user.alarmSound, mode: user.alarmMode });
+    syncAlarms().catch(() => {});
+  }, [user?.id, user?.alarmSound, user?.alarmMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!ready) return;
+    const open = (data?: Record<string, unknown>) => {
+      if (!data || !navigationRef.isReady()) return;
+      if (data.doseId && data.animalId) navigationRef.navigate('AnimalDetail', { animalId: Number(data.animalId) });
+      else if (data.reminderId) navigationRef.navigate('Reminders');
+    };
+    notifee.getInitialNotification().then((n) => n && open(n.notification.data)).catch(() => {});
+    return notifee.onForegroundEvent((e) => {
+      handleAlarmEvent(e).catch(() => {});
+      if (e.type === EventType.PRESS) open(e.detail.notification?.data);
+    });
+  }, [ready]);
+  return null;
+}
+
 const navTheme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.ink } };
 
 export default function RootNavigator() {
@@ -89,6 +116,7 @@ export default function RootNavigator() {
       ) : (
         <ProviderProvider>
           <PushBridge ready={navReady} />
+          <AlarmBridge ready={navReady} />
           <Stack.Navigator screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>
             <Stack.Screen name="Tabs" component={Tabs} options={{ animation: 'fade' }} />
             <Stack.Screen name="AnimalDetail" component={AnimalDetailScreen} />
@@ -118,6 +146,8 @@ export default function RootNavigator() {
             <Stack.Screen name="AddStock" component={AddStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
             <Stack.Screen name="AdjustStock" component={AdjustStockScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
             <Stack.Screen name="ExpenseForm" component={ExpenseFormScreen} />
+            <Stack.Screen name="Knowledge" component={KnowledgeScreen} />
+            <Stack.Screen name="KnowledgeDoc" component={KnowledgeDocScreen} />
             <Stack.Screen name="Flock" component={FlockDetailScreen} />
             <Stack.Screen name="FlockForm" component={FlockFormScreen} />
             <Stack.Screen name="RecurringForm" component={RecurringFormScreen} />

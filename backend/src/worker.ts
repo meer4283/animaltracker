@@ -2,6 +2,7 @@
  * Background worker: RabbitMQ consumers + alert scheduler.
  * Run with `npm run worker` alongside the API.
  */
+import { ingestDocument } from './services/knowledge';
 import './config/env';
 import logger from './lib/logger';
 import { prisma } from './lib/prisma';
@@ -21,6 +22,8 @@ async function main() {
   await rabbit.consume(QUEUES.HEALTH_ANALYSIS, handleHealthRecorded, { prefetch: 10 });
   // AI calls are slow and rate limited - keep concurrency low.
   await rabbit.consume(QUEUES.AI_REPORTS, handleAiReport, { prefetch: 2 });
+  // Reading + embedding uploaded guides: one at a time keeps memory and API use low.
+  await rabbit.consume(QUEUES.KNOWLEDGE_INGEST, ingestDocument, { prefetch: 1 });
   const stopScheduler = startScheduler();
 
   const shutdown = async (signal: string) => {

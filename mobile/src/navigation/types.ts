@@ -18,6 +18,8 @@ export type RootStackParamList = {
   Weather: { ownerId?: number } | undefined;
   Alerts: undefined;
   InventoryItem: { itemId: number };
+  Knowledge: undefined;
+  KnowledgeDoc: { documentId: number; chunkId?: number };
   Flock: { flockId: number };
   FlockForm: { flock?: Flock; ownerId?: number } | undefined;
   FlockEvent: { flockId: number; type: FlockEventType };

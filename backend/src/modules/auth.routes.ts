@@ -14,6 +14,9 @@ import { issueOtp, verifyOtp, cooldownSeconds, OTP_MESSAGES } from '../services/
 import { queueEmail } from '../services/email';
 import { alertEmail, otpEmail, welcomeEmail } from '../services/email/templates';
 import { LANGUAGE_CODES } from '../services/ai/languages';
+
+/** Alarm sounds shipped in the mobile app (mobile/src/services/localAlerts.ts). */
+export const ALARM_SOUNDS = ['farm_bell', 'chime', 'alarm_beep', 'morning', 'default'] as const;
 import { isPushEnabled, sendPush } from '../services/push';
 import { validate } from '../middleware/validate';
 import { authenticate } from '../middleware/auth';
@@ -112,6 +115,8 @@ const publicUser = (u: User) => ({
   weatherAlerts: u.weatherAlerts,
   currency: u.currency,
   language: u.language,
+  alarmSound: u.alarmSound,
+  alarmMode: u.alarmMode,
   farmLocation: u.farmLocation ?? null,
   farmLatitude: u.farmLatitude != null ? Number(u.farmLatitude) : null,
   farmLongitude: u.farmLongitude != null ? Number(u.farmLongitude) : null,
@@ -389,6 +394,9 @@ router.patch(
       weatherAlerts: z.boolean().optional(),
       currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a 3-letter currency code, e.g. PKR').optional(),
       language: z.enum(LANGUAGE_CODES).optional(),
+      /** Ringtone for reminders and medicine alarms (bundled in the app). */
+      alarmSound: z.enum(ALARM_SOUNDS).optional(),
+      alarmMode: z.enum(['ALARM', 'NOTIFICATION']).optional(),
       // Farm location for weather; send all three, or null to clear.
       farmLocation: z.string().trim().min(1).max(150).nullable().optional(),
       farmLatitude: z.number().min(-90).max(90).nullable().optional(),

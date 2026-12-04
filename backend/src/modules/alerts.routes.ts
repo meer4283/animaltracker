@@ -2,7 +2,8 @@ import express from 'express';
 import { prisma } from '../lib/prisma';
 import { ah, notFound, badRequest } from '../lib/errors';
 import { validate } from '../middleware/validate';
-import { ownerIdsWith, assertAnimalAccess, type Actor } from '../services/access';
+import { ownerIdsWith, assertAnimalAccess, resolveHerd, type Actor } from '../services/access';
+import { acceptRoutine, routineSuggestions } from '../services/routine';
 import { z, id, date, optStr, pagination, pageArgs, pageMeta } from './common';
 
 // Mounted at /api  (dashboard, cross-animal doses, notifications, reminders)
@@ -223,6 +224,14 @@ router.patch(
     const existing = await prisma.reminder.findFirst({ where: { id: req.params.reminderId, userId: req.user.id } });
     if (!existing) throw notFound('Reminder');
     await assertAnimal(req.user, req.body.animalId);
+    // "Done" on a repeating reminder before it rang = done for this time: move it to the next occurrence.
+    if (req.body.status === 'DONE' && existing.status === 'PENDING' && existing.repeatDays) {
+      const step = existing.repeatDays * 24 * HOUR;
+      let next = existing.dueAt.getTime() + step;
+      while (next <= Date.now()) next += step;
+      const reminder = await prisma.reminder.update({ where: { id: existing.id }, data: { ...req.body, status: 'PENDING', dueAt: new Date(next) } });
+      return void res.json({ reminder, rolledOver: true });
+    }
     const reminder = await prisma.reminder.update({ where: { id: existing.id }, data: req.body });
     res.json({ reminder });
   }),
@@ -235,6 +244,49 @@ router.delete(
     const { count } = await prisma.reminder.deleteMany({ where: { id: req.params.reminderId, userId: req.user.id } });
     if (!count) throw notFound('Reminder');
     res.status(204).end();
+  }),
+);
+
+/**
+ * Smart daily routine: alarm times worked out from the animals, flocks,
+ * sunrise/sunset and the heat or cold forecast (refined by the AI expert and
+ * the farm's knowledge base when AI is configured).
+ * ?ownerId= another farm you belong to, ?tz= the phone's timezone (used when
+ * the farm has no location), ?ai=false for the rule-based plan only.
+ */
+router.get(
+  '/reminders/suggestions',
+  validate({ query: z.object({ ownerId: id.optional(), tz: z.string().max(64).optional(), ai: z.enum(['true', 'false']).optional() }) }),
+  ah(async (req, res) => {
+    const { ownerId } = await resolveHerd(req.user, req.query.ownerId ?? null, 'view');
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { language: true } });
+    res.json(await routineSuggestions({ userId: req.user.id, ownerId, deviceTz: req.query.tz, useAi: req.query.ai !== 'false', language: me?.language }));
+  }),
+);
+
+/** Turn suggestions into daily (or weekly) alarms; accepting a key again moves its alarm. */
+router.post(
+  '/reminders/suggestions/accept',
+  validate({
+    body: z.object({
+      timezone: z.string().max(64),
+      items: z
+        .array(
+          z.object({
+            key: z.string().trim().regex(/^[a-z0-9-]{1,60}$/),
+            title: z.string().trim().min(1).max(191),
+            message: z.string().trim().max(500).optional().default(''),
+            time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM'),
+            repeatDays: z.union([z.literal(1), z.literal(7)]).default(1),
+          }),
+        )
+        .min(1)
+        .max(15),
+    }),
+  }),
+  ah(async (req, res) => {
+    const items = await acceptRoutine(req.user.id, req.body.timezone, req.body.items);
+    res.status(201).json({ items });
   }),
 );
 

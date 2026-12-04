@@ -80,7 +80,8 @@ async function sendDueReminders() {
     take: 500,
   });
   for (const r of reminders) {
-    const { count } = await prisma.reminder.updateMany({ where: { id: r.id, status: 'PENDING' }, data: { status: 'SENT', sentAt: now } });
+    const { count } = await prisma.reminder.updateMany({ where: { id: r.id, status: 'PENDING' }, data: { status: r.source === 'ROUTINE' ? 'DONE' : 'SENT', sentAt: now } });
+    // Routine alarms (daily feed etc.) don't wait for a tick: the next one is created below.
     if (!count) continue;
     if (r.animal && r.animal.status !== 'ACTIVE') continue;
     await notify({
@@ -103,6 +104,8 @@ async function sendDueReminders() {
           dueAt: new Date(r.dueAt.getTime() + r.repeatDays * 24 * 60 * MIN),
           refType: r.refType,
           refId: r.refId,
+          source: r.source,
+          routineKey: r.routineKey,
         },
       });
     }

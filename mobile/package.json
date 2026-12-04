@@ -12,6 +12,7 @@
   "dependencies": {
     "@notifee/react-native": "^9.1.8",
     "@react-native-community/datetimepicker": "^9.3.0",
+    "@react-native-documents/picker": "^12.1.0",
     "@react-native-firebase/app": "^27.2.0",
     "@react-native-firebase/messaging": "^27.2.0",
     "@react-native-vector-icons/ionicons": "^14.0.0",

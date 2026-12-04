@@ -20,7 +20,7 @@ A full-stack livestock and pet tracking app:
 | **Timeline** | One feed per animal: purchase, birth, weights, health, medicine, doses, breeding, photos, notes, feeding, status changes and AI reports. Grouped by month and filterable. |
 | **Health** | Checkups, illness, injury, vaccination, deworming, surgery and lab tests, with vitals and severity. A follow-up date creates a reminder automatically. Severe cases and fever (40 °C or more) raise alerts. |
 | **Medicine tracking** | Medicine courses (dose, route, interval, number of doses or end date, meat/milk withdrawal period). The server works out the full **dose schedule**. You mark each dose as given or skipped. The app shows adherence % and when withdrawal ends. |
-| **Alerts** | The worker sends a "dose due" alert 30 minutes ahead and marks a dose **missed** 6 hours after it was due. It also sends reminders (repeatable) and AI-report-ready alerts. The app also sets **on-device alarms** (Notifee) for the next 72 hours of doses. |
+| **Alerts** | The worker sends a "dose due" alert 30 minutes ahead and marks a dose **missed** 6 hours after it was due. It also sends reminders (repeatable) and AI-report-ready alerts. The app also sets **on-device alarms** (Notifee) for the next 72 hours of doses and 7 days of reminders, using the user's chosen **ringtone**. |
 | **Gynecology / breeding** | Heat, insemination, natural mating, pregnancy check, birth, abortion and dry-off. Due dates are calculated from each species' gestation length. Reminders are created for heat re-checks, pregnancy checks and "due in 7 days". The current status (open, served or pregnant) is worked out from the records. |
 | **Photos** | Take a photo or pick one from the gallery. Photos are grouped by month and stamped with the weight at that time. Set one as the profile photo, or ask the AI to assess it. |
 | **AI expert chat** | Five expert personas. Each answer is based on the animal's real record (weights, health, medicines and doses, breeding). Answers start with **URGENT:** when something looks like an emergency, and give medicine doses per kg along with withdrawal periods. |
@@ -154,7 +154,8 @@ All routes are under `/api` and need `Authorization: Bearer <accessToken>`, exce
 | `GET/POST /animals/:id/photos` (multipart `photo`) · `POST …/:photoId/profile` | Photos |
 | `GET /dashboard` · `GET /doses/upcoming` | Home screen and alarm sync |
 | `GET /notifications` · `POST /notifications/:id/read` · `/notifications/read-all` | Alerts |
-| `GET/POST/PATCH/DELETE /reminders` | Reminders |
+| `GET/POST/PATCH/DELETE /reminders` | Reminders ("Done" on a repeating one moves it to the next time) |
+| `GET /reminders/suggestions`, `POST /reminders/suggestions/accept` | Smart daily routine: suggested alarm times, turned into daily/weekly alarms |
 | `POST /auth/verify-email` · `/auth/resend-verification` · `/auth/me/test-email` | Email verification code, resend, test alert email |
 | `POST /auth/forgot-password` → `/auth/verify-reset-code` → `/auth/reset-password` | Forgot password with a 6-digit email code |
 | `GET /team` · `POST /team/invitations` · `POST …/:id/resend` · `DELETE …/:id` | Team overview, invite by email with a role, resend, revoke |
@@ -246,6 +247,33 @@ The **Farm** tab (wallet icon; Alerts moved to the bell on Home) tracks stock an
 - **Animal media:** the Photos tab takes photos, records videos (up to 2 minutes from the camera) and picks either from the gallery. Videos play full screen in the app (`react-native-video`); only photos can be the profile picture or go to the AI photo check. Limits: `MAX_UPLOAD_MB` (default 10) for images, `MAX_VIDEO_MB` (default 100) for videos.
 - **Voice assistant:** tap the mic in any AI chat (or "Talk to the assistant" on an animal's AI tab), speak, and tap stop. The server transcribes the question (`OPENAI_TRANSCRIBE_MODEL`), the expert answers with the animal's records, and the answer is read aloud (`OPENAI_TTS_MODEL`, `OPENAI_TTS_VOICE`). Every AI answer also has a Listen button. Voice needs `OPENAI_API_KEY` even if Anthropic answers the questions, because Anthropic has no speech API. Recording uses `react-native-nitro-sound`.
 - **Language:** Profile → Assistant language (English, Urdu, Hindi, Punjabi, Sindhi, Pashto, Arabic, Persian, Bengali, Swahili, Spanish, French). Chats, briefs, weather plans, reports and spoken answers use it; Urdu, Arabic and the other right-to-left languages are shown right-to-left. The app's own menus and labels are still English.
+
+## AI knowledge base (your own care guides)
+
+Profile → **AI knowledge base**: upload PDFs, Word (.docx) or text files (care guides, vet manuals, your own farm rules), each tagged with the animals it covers. The AI experts and the voice assistant read the matching passages before answering, and each answer shows which guide and page it used (tap to open the passage).
+
+- **How it works:** the worker extracts the text (`unpdf` / `mammoth`), splits it into ~450-word passages with page numbers and section headings, and embeds each passage with OpenAI (`OPENAI_EMBEDDING_MODEL`, default `text-embedding-3-small`). A question is embedded too, and the closest passages for that animal's species go into the AI's instructions, marked as reference data. It works with both Claude and OpenAI answering. This is retrieval (a knowledge base), not fine-tuning: adding or deleting a guide takes effect immediately.
+- **Without an OpenAI key** documents still work with keyword (BM25) search. After adding a key, open each document and tap **Re-read** to add embeddings.
+- **Who sees what:** a farm's documents are used only for that farm and its team (owners and managers can upload and delete). Admins can add to a **shared library** used by every farm. Files are never served by URL.
+- Limits: `MAX_DOCUMENT_MB` (default 25). Scanned (photo-only) PDFs have no text to read and are reported as failed.
+
+## Alarms, ringtones and the smart daily routine
+
+- **Ringtones:** Profile → **Alarms & ringtone**. Choose Farm bell, Morning, Chime, Beeper or the phone's default. Choosing one plays it as a test. The sounds are original synthesized WAVs (`mobile/scripts/make-alarm-sounds.py` writes them to `android/app/src/main/res/raw` and `ios/AnimalTracker/Sounds`).
+- **Alarm style:** "Ring like an alarm" is on by default. On Android the alarm loops and wakes the screen over the lock screen (`USE_FULL_SCREEN_INTENT`) until you tap **Stop** or **Snooze 10 min**. On iPhone the ringtone plays once, up to 30 seconds, which is an iOS limit. Turning it off makes alarms a normal notification sound.
+- **What rings:** dose alarms for the next 72 hours, and reminders for the next 7 days, with repeating ones expanded. They are set on the phone, so they ring offline. The list re-syncs when the app opens and whenever reminders change.
+- **Smart daily routine:** Reminders → **Smart daily routine** suggests alarms worked out from what is on the farm and today's forecast for the farm location:
+  - Morning feed is 30 minutes after **sunrise**. In heat stress it is right at sunrise, keeping digestion heat out of the hottest hours. In cold it is an hour after sunrise, with lukewarm water.
+  - Evening feed is before sunset.
+  - A midday water and shade check is added on hot days.
+  - Morning and evening milking is added for females that gave birth in the last 10 months.
+  - Two egg collections are added for laying flocks.
+  - A night **birth watch** is added for animals due within 7 days.
+  - A young-stock check, an evening health round, an evening lock-up and a weekly weigh-in are added when they apply.
+  - When an AI key is set, the AI expert reviews the plan against the farm's **knowledge base**. For example, the goat guide's "split concentrate into two meals" can add a meal. If the AI is unavailable, the app falls back to the rules.
+  - Each suggestion says *why* that time was chosen. You can nudge it ±15 minutes and turn it on.
+  - When sunrise drifts with the seasons, accepted alarms are flagged with **Update times**.
+- Routine alarms repeat daily or weekly. Tapping "Done" before one rings skips to the next one; "Stop repeating" turns it off.
 
 ## AI providers (Anthropic + OpenAI)
 

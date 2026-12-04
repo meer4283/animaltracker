@@ -315,6 +315,23 @@ enum FlockEventType {
   NOTE
 }
 
+enum AlarmMode {
+  ALARM
+  NOTIFICATION
+}
+
+enum ReminderSource {
+  USER
+  SYSTEM
+  ROUTINE
+}
+
+enum KnowledgeStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
 enum RecurrenceFrequency {
   WEEKLY
   MONTHLY
@@ -337,6 +354,9 @@ model User {
   timezone        String    @default("UTC") @db.VarChar(64)
   currency        String    @default("USD") @db.VarChar(8)
   language        String    @default("en") @db.VarChar(8)
+  /// Ringtone for reminders and medicine alarms on the phone.
+  alarmSound      String    @default("farm_bell") @map("alarm_sound") @db.VarChar(32)
+  alarmMode       AlarmMode @default(ALARM) @map("alarm_mode")
   emailAlerts     Boolean   @default(true) @map("email_alerts")
   emailAlertTypes Json?     @map("email_alert_types")
   weatherAlerts   Boolean   @default(true) @map("weather_alerts")
@@ -381,6 +401,8 @@ model User {
   recurringOwned   RecurringExpense[]   @relation("RecurringOwner")
   recurringCreated RecurringExpense[]   @relation("RecurringCreator")
   recurringPaid    RecurringExpense[]   @relation("RecurringPayer")
+  knowledgeDocs    KnowledgeDocument[]  @relation("KnowledgeOwner")
+  knowledgeAdded   KnowledgeDocument[]  @relation("KnowledgeCreator")
 
   @@map("users")
 }
@@ -713,6 +735,9 @@ model Reminder {
   sentAt     DateTime?      @map("sent_at") @db.DateTime(3)
   refType    String?        @map("ref_type") @db.VarChar(64)
   refId      Int?           @map("ref_id")
+  source     ReminderSource @default(USER)
+  /// Smart-routine suggestion this came from (e.g. "morning-feed").
+  routineKey String?        @map("routine_key") @db.VarChar(64)
   createdAt  DateTime       @default(now()) @map("created_at") @db.DateTime(3)
 
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -766,6 +791,8 @@ model AiMessage {
   role           AiMessageRole
   content        String        @db.MediumText
   audioUrl       String?       @map("audio_url") @db.VarChar(500)
+  /// Knowledge-base passages the answer drew on: [{ documentId, title, page, chunkId }].
+  sources        Json?
   /// provider/model that actually produced an ASSISTANT message
   provider       String?       @db.VarChar(32)
   model          String?       @db.VarChar(64)
@@ -1034,4 +1061,54 @@ model RecurringExpense {
   @@index([active, nextDueDate])
   @@index([ownerId])
   @@map("recurring_expenses")
+}
+
+/// A care guide / manual the AI experts read from. ownerId null = shared library (admins).
+model KnowledgeDocument {
+  id             Int             @id @default(autoincrement())
+  ownerId        Int?            @map("owner_id")
+  title          String          @db.VarChar(191)
+  description    String?         @db.VarChar(500)
+  /// The animals it is about; null = general.
+  species        Species?
+  language       String          @default("en") @db.VarChar(8)
+  fileName       String          @map("file_name") @db.VarChar(255)
+  filePath       String          @map("file_path") @db.VarChar(500)
+  mimeType       String          @map("mime_type") @db.VarChar(100)
+  sizeBytes      Int             @map("size_bytes")
+  status         KnowledgeStatus @default(PROCESSING)
+  error          String?         @db.VarChar(500)
+  pages          Int?
+  wordCount      Int?            @map("word_count")
+  chunkCount     Int             @default(0) @map("chunk_count")
+  embeddingModel String?         @map("embedding_model") @db.VarChar(64)
+  createdBy      Int?            @map("created_by")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner   User?            @relation("KnowledgeOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  creator User?            @relation("KnowledgeCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  chunks  KnowledgeChunk[]
+
+  @@index([ownerId, status])
+  @@map("knowledge_documents")
+}
+
+/// One passage of a document with its embedding (float32 vector stored as bytes).
+model KnowledgeChunk {
+  id         Int      @id @default(autoincrement())
+  documentId Int      @map("document_id")
+  position   Int
+  pageFrom   Int?     @map("page_from")
+  pageTo     Int?     @map("page_to")
+  heading    String?  @db.VarChar(191)
+  content    String   @db.Text
+  tokens     Int
+  embedding  Bytes?   @db.LongBlob
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  document KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, position])
+  @@map("knowledge_chunks")
 }

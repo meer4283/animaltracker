@@ -78,6 +78,21 @@ export const farmFile = (kind: 'items' | 'receipts', field: string) =>
     kind === 'items' ? 'JPEG, PNG, WEBP or HEIC' : 'image or PDF',
   ).single(field);
 
+/** Knowledge-base documents (PDF, Word, text). Route sets req.uploadOwnerId; 0 = shared library. */
+const DOCS: Record<string, string> = {
+  ...PDF,
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'text/plain': '.txt',
+  'text/markdown': '.md',
+};
+export const knowledgeFile = (field: string) =>
+  make(
+    (req) => path.join(UPLOAD_ROOT, 'knowledge', req.uploadOwnerId ? String(req.uploadOwnerId) : 'shared'),
+    DOCS,
+    env.MAX_DOCUMENT_MB,
+    'PDF, Word (.docx) or text',
+  ).single(field);
+
 /** Voice question (OpenAI transcription accepts up to 25 MB). */
 export const voiceClip = (field: string) =>
   make(() => path.join(UPLOAD_ROOT, 'voice', 'tmp'), AUDIO, 25, 'audio (m4a, aac, mp3, wav, webm)').single(field);

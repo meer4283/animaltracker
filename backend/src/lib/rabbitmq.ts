@@ -25,6 +25,7 @@ const QUEUES = {
   AI_REPORTS: 'ai.reports',
   WEIGHT_ANALYSIS: 'events.weight-analysis',
   HEALTH_ANALYSIS: 'events.health-analysis',
+  KNOWLEDGE_INGEST: 'knowledge.ingest',
 };
 const BINDINGS = [
   { queue: QUEUES.WEIGHT_ANALYSIS, pattern: 'weight.recorded' },
