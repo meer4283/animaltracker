@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeInDown, FadeInUp, ZoomIn } from 'react-native-reanimated';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -11,10 +11,11 @@ import type { AiMessage, ExpertKey } from '../api/types';
 import { SourceChips } from './KnowledgeScreens';
 import { MicButton, RecordingBar, SpeakButton, isRtlText, playAudio, useRecorder } from '../components/Voice';
 import {
-  AnimalAvatar, BackBar, Badge, Button, Card, DotGrid, Empty, ErrorView, FadeIn, Field, IconButton, Loading,
+  AnimalAvatar, BackBar, Badge, Button, Card, DotGrid, Empty, ErrorView, FadeIn, Field, IconButton, KeyboardSafe, Loading,
   PressableScale, RichTitle, Screen, Section, TopBar, TypingDots, styles,
 } from '../components/UI';
 import Doodle from '../components/Doodle';
+import { Markdown, MarkdownToolbar, applyFormat, markdownToPlain, type Format, type Selection } from '../components/Markdown';
 import { EXPERT_ICON, Icon, MIcon } from '../components/Icon';
 import { PROVIDER_LABEL, ProviderSwitch, ProviderTag, useAiProvider } from '../components/ProviderSwitch';
 import { colors, riskColor, spacing, toneAt, type } from '../theme';
@@ -76,7 +77,7 @@ export function AssistantScreen() {
                 <Text style={type.tiny}>{fmtDateTime(c.updatedAt)}</Text>
               </View>
               <Text style={[type.h3, { marginTop: 6 }]} numberOfLines={1}>{c.title}</Text>
-              {c.lastMessage ? <Text style={type.small} numberOfLines={2}>{c.lastMessage.content}</Text> : null}
+              {c.lastMessage ? <Text style={type.small} numberOfLines={2}>{markdownToPlain(c.lastMessage.content)}</Text> : null}
             </Card>
           ))
         ) : (
@@ -123,7 +124,7 @@ function Bubble({ m, voice, onAudio, onSource }: { m: AiMessage; voice?: boolean
           <Text style={{ color: colors.danger, fontWeight: '700', marginLeft: 6 }}>Urgent</Text>
         </View>
       ) : null}
-      <Text selectable style={{ color: mine ? colors.white : colors.text, fontSize: rtl ? 17 : 15, lineHeight: rtl ? 30 : 22, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: rtl ? 'right' : 'left' }}>{m.content}</Text>
+      <Markdown text={urgent ? m.content.replace(/^URGENT:?\s*/, '') : m.content} color={mine ? colors.white : colors.text} fontSize={rtl ? 17 : 15} lineHeight={rtl ? 30 : 22} rtl={rtl} inverted={mine} />
       {!mine && m.sources?.length && onSource ? <SourceChips sources={m.sources} onOpen={onSource} /> : null}
       {!mine && (voice || m.audioUrl) ? <SpeakButton messageId={m.id} audioUrl={m.audioUrl} onAudio={(url) => onAudio?.(m.id, url)} /> : null}
       {!mine ? <ProviderTag provider={m.provider} model={m.model} /> : null}
@@ -145,6 +146,19 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
   const [messages, setMessages] = useState<AiMessage[]>([]);
   const [text, setText] = useState('');
   const list = useRef<FlatList<AiMessage>>(null);
+  // Markdown composer: where the cursor is, a selection to force after a toolbar tap, and preview.
+  const [sel, setSel] = useState<Selection>({ start: 0, end: 0 });
+  const [forcedSel, setForcedSel] = useState<Selection | undefined>();
+  const [focused, setFocused] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const format = (f: Format) => {
+    const r = applyFormat(text, sel, f);
+    setText(r.text);
+    setSel(r.sel);
+    setForcedSel(r.sel);
+    input.current?.focus();
+  };
 
   const convo = useQuery({ queryKey: ['conversation', conversationId], queryFn: () => aiApi.conversation(conversationId!), enabled: !!conversationId });
   const animals = useQuery({ queryKey: ['animals', '', 'ACTIVE'], queryFn: () => animalsApi.list({ status: 'ACTIVE' }), enabled: !conversationId });
@@ -166,6 +180,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
     onMutate: (msg) => {
       setMessages((m) => [...m, { id: -Date.now(), role: 'USER', content: msg, createdAt: new Date().toISOString() }]);
       setText('');
+      setPreview(false);
     },
     onSuccess: (newMsgs) => {
       setMessages((m) => [...m.filter((x) => x.id > 0), ...newMsgs]);
@@ -213,7 +228,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
   const selectedName = animals.data?.items.find((a) => a.id === animalId)?.name || convo.data?.animal?.name;
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardSafe style={styles.screen}>
       <DotGrid />
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 20 }}>
         <BackBar onBack={() => navigation.goBack()} title={route.params.title || titleCase(expert)} right={<IconButton icon={'ellipsis-horizontal'} variant="outline" />} />
@@ -251,6 +266,8 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         data={messages}
         keyExtractor={(m) => String(m.id)}
         contentContainerStyle={{ padding: 20, flexGrow: 1 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
         ListEmptyComponent={
           <View style={{ alignItems: 'center', paddingTop: spacing.lg }}>
@@ -277,15 +294,35 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
         }
       />
       <RecordingBar rec={rec} onCancel={() => rec.stop(false)} />
-      <View style={[styles.rowCenter, { padding: 12, paddingBottom: insets.bottom + 12, gap: 10 }]}>
+      {(focused || text) && rec.state === 'idle' ? (
+        <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+          {preview ? (
+            <View style={{ backgroundColor: colors.card, borderRadius: 18, borderWidth: 1, borderColor: colors.border, padding: 12, marginBottom: 8, maxHeight: 200 }}>
+              <ScrollView keyboardShouldPersistTaps="handled">
+                {text.trim() ? <Markdown text={text} rtl={isRtlText(text)} /> : <Text style={type.small}>Nothing to preview yet.</Text>}
+              </ScrollView>
+            </View>
+          ) : null}
+          <MarkdownToolbar onFormat={format} preview={preview} onTogglePreview={() => setPreview((p) => !p)} />
+        </View>
+      ) : null}
+      <View style={[styles.rowCenter, { padding: 12, paddingBottom: (focused ? 0 : insets.bottom) + 12, gap: 10 }]}>
         <View style={[styles.inputWrap, { flex: 1, backgroundColor: colors.card, borderColor: colors.border }]}>
           <TextInput
+            ref={input}
             value={text}
             onChangeText={setText}
+            selection={forcedSel}
+            onSelectionChange={(e) => {
+              setSel(e.nativeEvent.selection);
+              if (forcedSel) setForcedSel(undefined);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
             placeholder={voiceOn ? 'Type, or tap the mic to talk…' : 'Describe symptoms or ask…'}
             placeholderTextColor={colors.faint}
             multiline
-            editable={rec.state === 'idle'}
+            editable={rec.state === 'idle' && !preview}
             style={[styles.input, { maxHeight: 120, writingDirection: isRtlText(text) ? 'rtl' : 'ltr', textAlign: isRtlText(text) ? 'right' : 'left' }]}
           />
         </View>
@@ -295,7 +332,7 @@ export function ChatScreen({ route, navigation }: ScreenProps<'Chat'>) {
           <IconButton icon="arrow-up" variant="dark" size={52} onPress={() => text.trim() && !send.isPending && send.mutate(text.trim())} accessibilityLabel="Send" />
         )}
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardSafe>
   );
 }
 

@@ -9,7 +9,8 @@ const schema = z.object({
   JWT_ACCESS_SECRET: z.string().min(16),
   JWT_REFRESH_SECRET: z.string().min(16),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
-  JWT_REFRESH_EXPIRES_DAYS: z.coerce.number().default(30),
+  // Sign-ins last at least a year; each refresh starts a new year (sliding).
+  JWT_REFRESH_EXPIRES_DAYS: z.coerce.number().default(365).transform((d) => Math.max(365, d)),
   RABBITMQ_URL: z.string().default('amqp://localhost:5672'),
   AI_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
   AI_FALLBACK: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),

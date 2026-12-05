@@ -8,6 +8,7 @@ import { aiApi, alertsApi, authApi, teamApi } from '../api/endpoints';
 import { isPushConfigured, registerPush } from '../services/push';
 import { errorMessage, tokenStore } from '../api/client';
 import type { Language, Notification } from '../api/types';
+import { AccountSwitcher } from '../components/Accounts';
 import { useAuth } from '../auth/AuthContext';
 import {
   BackBar, Badge, Button, Card, Chips, DateField, Empty, ErrorView, FadeIn, Field, IconButton, Loading, PressableScale, RichTitle,
@@ -259,6 +260,10 @@ export function ProfileScreen() {
       </FadeIn>
 
       <VerifyEmailBanner onPress={() => nav.navigate('VerifyEmail')} />
+
+      <Section title="Accounts">
+        <AccountSwitcher />
+      </Section>
 
       <Section title="Team & account">
         <MenuRow

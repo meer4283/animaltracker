@@ -5,6 +5,7 @@ import Animated, {
   useAnimatedStyle, useSharedValue, withTiming, Easing, SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SavedAccountsList } from '../components/Accounts';
 import { useAuth } from '../auth/AuthContext';
 import { errorMessage } from '../api/client';
 import { Button, Field, IconButton, RichText, RichTitle, Screen, styles } from '../components/UI';
@@ -173,8 +174,9 @@ export function LoginScreen({ navigation }: ScreenProps<'Login'>) {
 
   return (
     <Screen bottomInset={40}>
-      <AuthHeader onBack={() => navigation.goBack()} title="Welcome **back**,\nlet's check\non the **herd**" />
+      <AuthHeader onBack={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Onboarding'))} title="Welcome **back**,\nlet's check\non the **herd**" />
       <Animated.View entering={FadeInDown.delay(120).springify()}>
+        <SavedAccountsList onNeedsLogin={(e) => { setEmail(e); setPassword(''); }} />
         <Field label="Email" value={email} onChangeText={(v) => { setEmail(v); if (errors.email) setErrors((x) => ({ ...x, email: undefined })); }} error={errors.email} autoCapitalize="none" keyboardType="email-address" autoComplete="email" placeholder="you@farm.com" />
         <PasswordField label="Password" value={password} onChangeText={(v) => { setPassword(v); if (errors.password) setErrors((x) => ({ ...x, password: undefined })); }} error={errors.password} autoComplete="password" onSubmitEditing={submit} placeholder="••••••••" />
         <Pressable onPress={() => navigation.navigate('ForgotPassword', { email: email.trim() || undefined })} hitSlop={8} style={{ alignSelf: 'flex-end', marginTop: -spacing.sm, marginBottom: spacing.lg }}>

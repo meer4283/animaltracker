@@ -13,7 +13,7 @@ A full-stack livestock and pet tracking app:
 
 | Area | What it does |
 |---|---|
-| **Auth** | Register and login. Uses JWT access tokens (15 min) and rotating refresh tokens. Only the SHA-256 hash of a refresh token is stored. If an old refresh token is reused, every session from that login is revoked. Passwords are hashed with bcrypt (cost 12). Auth endpoints are rate-limited. Changing your password signs out other devices. On the phone, tokens are kept in the Keychain (iOS) or Keystore (Android). |
+| **Auth** | Register and login. Uses JWT access tokens (15 min) and rotating refresh tokens that last at least a year (`JWT_REFRESH_EXPIRES_DAYS`, minimum 365). Each refresh restarts the year, so a phone in regular use stays signed in. Only the SHA-256 hash of a refresh token is stored. If an old refresh token is reused, every session from that login is revoked. Passwords are hashed with bcrypt (cost 12). Auth endpoints are rate-limited. Changing your password signs out other devices. On the phone, tokens are kept in the Keychain (iOS) or Keystore (Android). |
 | **Animals** | Profile: species, breed, gender, date of birth and age, mother/father, tag number, status (active, sold, deceased). |
 | **Purchase** | Purchase date, price, currency, seller, weight at purchase, price per kg, days owned. Creates a purchase entry on the timeline and the first weigh-in. |
 | **Weight & growth** | Weigh-ins (scale, tape or estimate, plus body condition score). The **month-wise growth chart** shows month-end weight, change from the previous month, average daily gain, best month and total gain since purchase. A worker raises an alert when weight drops by 5% or more. |
@@ -23,7 +23,7 @@ A full-stack livestock and pet tracking app:
 | **Alerts** | The worker sends a "dose due" alert 30 minutes ahead and marks a dose **missed** 6 hours after it was due. It also sends reminders (repeatable) and AI-report-ready alerts. The app also sets **on-device alarms** (Notifee) for the next 72 hours of doses and 7 days of reminders, using the user's chosen **ringtone**. |
 | **Gynecology / breeding** | Heat, insemination, natural mating, pregnancy check, birth, abortion and dry-off. Due dates are calculated from each species' gestation length. Reminders are created for heat re-checks, pregnancy checks and "due in 7 days". The current status (open, served or pregnant) is worked out from the records. |
 | **Photos** | Take a photo or pick one from the gallery. Photos are grouped by month and stamped with the weight at that time. Set one as the profile photo, or ask the AI to assess it. |
-| **AI expert chat** | Five expert personas. Each answer is based on the animal's real record (weights, health, medicines and doses, breeding). Answers start with **URGENT:** when something looks like an emergency, and give medicine doses per kg along with withdrawal periods. |
+| **AI expert chat** | Five expert personas. Each answer is based on the animal's real record (weights, health, medicines and doses, breeding). Answers start with **URGENT:** when something looks like an emergency, and give medicine doses per kg along with withdrawal periods. Replies are shown as Markdown (headings, lists, tables, bold). The message box has a formatting toolbar and a preview. Voice replies read a plain-text version. |
 | **AI analyzer** | Runs in the background through RabbitMQ. Produces a structured JSON report: risk level, findings, recommendations, signs to watch for, whether a vet visit is needed, and notes on growth, medicines and breeding. Report types: full health, growth, medication review, reproduction and photo. |
 
 ## Architecture
@@ -195,6 +195,16 @@ The invitation email contains an 8-character code (e.g. `K7Q2-M9XD`) that expire
 **Email alerts.** Every alert (due or missed dose, reminder, health, weight loss, AI report) goes to the owner *and* the team, both in the app and by email. Each user picks which alert types to receive in **Profile → Email alerts**. Alerts are only emailed to verified addresses. Emails go through the `email.dispatch` RabbitMQ queue (with retries and a dead-letter queue); if the broker is down, the API sends them directly.
 
 **SMTP**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` for any provider (SES, Postmark, Mailgun, Gmail…). With no `SMTP_HOST`, development only logs emails and production skips them with a warning.
+
+## Switching between accounts
+
+Up to 6 accounts can stay signed in on one phone, even if they're on different servers.
+
+- **Profile → Accounts** lists them. Tap one to switch. **Add another account** keeps you signed in and opens the login screen. Press and hold an account to remove it from the phone.
+- The login screen shows the saved accounts under **On this phone**, so you can continue with one tap.
+- Accounts you aren't using keep their refresh token in the Keychain/Keystore (`mobile/src/auth/accounts.ts`). Switching swaps that token for a new session first. If it was revoked or ran out, the account is marked "Signed out" and you stay where you were.
+- Signing out removes that account and moves you to the next saved one.
+- Push notifications and dose alarms follow the account in use only.
 
 ## Deleting an account
 

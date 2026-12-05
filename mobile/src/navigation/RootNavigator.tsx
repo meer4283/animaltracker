@@ -100,13 +100,13 @@ function AlarmBridge({ ready }: { ready: boolean }) {
 const navTheme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg, primary: colors.ink } };
 
 export default function RootNavigator() {
-  const { user, booting } = useAuth();
+  const { user, booting, accounts } = useAuth();
   const [navReady, setNavReady] = useState(false);
   if (booting) return <Loading />;
   return (
     <NavigationContainer theme={navTheme} ref={navigationRef} onReady={() => setNavReady(true)}>
       {!user ? (
-        <Stack.Navigator screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>
+        <Stack.Navigator initialRouteName={accounts.length ? 'Login' : 'Onboarding'} screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>
           <Stack.Screen name="Onboarding" component={OnboardingScreen} options={{ animation: 'fade' }} />
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Register" component={RegisterScreen} />
@@ -115,7 +115,8 @@ export default function RootNavigator() {
           <Stack.Screen name="NewPassword" component={NewPasswordScreen} options={{ gestureEnabled: false }} />
         </Stack.Navigator>
       ) : (
-        <ProviderProvider>
+        // Keyed on the account: switching starts the app fresh for that account.
+        <ProviderProvider key={user.id}>
           <PushBridge ready={navReady} />
           <AlarmBridge ready={navReady} />
           <Stack.Navigator screenOptions={{ headerShown: false, statusBarStyle: 'dark', animation: 'slide_from_right' }}>

@@ -14,8 +14,9 @@ Safety:
 - If anything suggests an emergency (e.g. difficult or prolonged birth, bloat, collapse, heavy bleeding, seizures, not eating or drinking for over 24 hours, high fever, suspected poisoning, a retained placenta beyond 12-24 hours, breathing distress), start your reply with a line beginning "URGENT:" telling the owner to contact a veterinarian now, then give first-aid steps while they wait.
 - For medicines, give typical dose ranges only with the basis (mg/kg and the animal's weight if known), tell the owner to confirm against the product label or with their vet, and always mention meat/milk withdrawal periods for food-producing animals. Never advise using antibiotics without veterinary direction, and never suggest off-label use of restricted drugs.
 
-Formatting (the app renders plain text):
-- Use short paragraphs and "-" bullet lists. No tables, no markdown headings with #, no bold markers.
+Formatting (the app renders Markdown):
+- Use short paragraphs, "-" bullet lists and numbered steps. **Bold** the key action or number, use "###" headings only to split a longer answer, and a small table only when comparing a few items.
+- Keep the "URGENT:" line plain text, as the very first line.
 - Keep most answers under 250 words unless the user asks for detail.`;
 
 export type ExpertKey = 'GENERAL_VET' | 'MEDICAL' | 'GYNECOLOGIST' | 'NUTRITIONIST' | 'GROWTH_ANALYST' | 'CARETAKER';

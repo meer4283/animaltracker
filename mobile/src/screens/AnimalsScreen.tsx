@@ -119,7 +119,7 @@ export default function AnimalsScreen() {
       <DotGrid />
       {flocks ? (
         // Its own scroll view: content inside a FlatList header isn't reliably tappable on iOS.
-        <ScrollView contentContainerStyle={{ padding: 20, paddingTop: insets.top + 8, paddingBottom: 140 + insets.bottom }} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ padding: 20, paddingTop: insets.top + 8, paddingBottom: 140 + insets.bottom }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" automaticallyAdjustKeyboardInsets>
           {header}
           <View style={{ marginTop: spacing.lg }}>
             <FlocksPanel />
@@ -134,6 +134,9 @@ export default function AnimalsScreen() {
           ListHeaderComponent={header}
           contentContainerStyle={{ padding: 20, paddingTop: insets.top + 8, paddingBottom: 140 + insets.bottom }}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
           refreshing={query.isRefetching}
           onRefresh={query.refetch}
           ListEmptyComponent={query.isLoading ? <Loading /> : <Empty icon="paw-outline" text="No animals here yet." action={<Button title="Add animal" icon="add" onPress={() => nav.navigate('AnimalForm', {})} />} />}

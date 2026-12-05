@@ -49,18 +49,23 @@ export function Screen({
   const pad = padded ? { padding: 20, paddingTop: insets.top + 8 } : { paddingTop: insets.top };
   if (!scroll) {
     return (
-      <View style={[styles.screen, pad, style]}>
+      <KeyboardSafe style={[styles.screen, pad, style]}>
         <DotGrid />
         {children}
-      </View>
+      </KeyboardSafe>
     );
   }
+  // iOS: the scroll view moves the focused field above the keyboard itself.
+  // Android runs edge-to-edge (the window no longer resizes), so pad instead.
+  const Wrap = Platform.OS === 'ios' ? View : KeyboardSafe;
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <Wrap style={styles.screen}>
       <DotGrid />
       <ScrollView
         contentContainerStyle={[pad, { paddingBottom: bottomInset + insets.bottom }, style]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={colors.ink} /> : undefined}
       >
@@ -68,6 +73,19 @@ export function Screen({
       </ScrollView>
       {/* Status-bar scrim so content doesn't run under the clock */}
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: colors.bg, opacity: 0.94 }} />
+    </Wrap>
+  );
+}
+
+/**
+ * Keeps inputs above the keyboard on both platforms. Use it around any screen
+ * that has a text field and isn't a <Screen> (which already does this).
+ * "padding" on Android too: with edge-to-edge the window doesn't resize.
+ */
+export function KeyboardSafe({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <KeyboardAvoidingView style={[{ flex: 1 }, style]} behavior="padding">
+      {children}
     </KeyboardAvoidingView>
   );
 }

@@ -62,7 +62,7 @@ export async function speak(text: string, { userId, language }: { userId: number
     getClient().audio.speech.create({
       model: env.OPENAI_TTS_MODEL,
       voice: env.OPENAI_TTS_VOICE,
-      input: text.slice(0, 4000),
+      input: plainText(text).slice(0, 4000),
       instructions: `Speak ${languageName(language)} naturally, like a calm, friendly vet talking to a farmer. Pronounce medicine names clearly.`,
       response_format: 'mp3',
     }),
@@ -73,3 +73,22 @@ export async function speak(text: string, { userId, language }: { userId: number
   await fs.promises.writeFile(file, Buffer.from(await response.arrayBuffer()));
   return publicUrl(file);
 }
+
+/** Markdown -> words to read aloud (no "#", "*", pipes or link targets). */
+export function plainText(md: string) {
+  return md
+    .replace(/```[\s\S]*?```/g, (b) => b.replace(/```\w*/g, ''))
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^[ \t]{0,3}#{1,6}\s+/gm, '')
+    .replace(/^[ \t]*>\s?/gm, '')
+    .replace(/^[ \t]*\|?\s*:?-{3,}.*$/gm, '')
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_l, cells: string) => cells.split('|').map((c) => c.trim()).filter(Boolean).join(', '))
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[ \t]*[-*+]\s+/gm, '')
+    .replace(/^[ \t]*-{3,}[ \t]*$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
